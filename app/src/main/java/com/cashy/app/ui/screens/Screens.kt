@@ -1,5 +1,9 @@
 package com.cashy.app.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -9,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.cashy.app.BuildConfig
 import com.cashy.app.data.AppSettings
 import com.cashy.app.data.model.*
+import com.cashy.app.domain.SmsInboxScanner
 import com.cashy.app.ota.OtaUpdater
 import com.cashy.app.ota.ReleaseInfo
 import com.cashy.app.ui.DashboardSummary
@@ -41,6 +45,8 @@ fun DashboardScreen(
     settings: AppSettings,
     wallets: List<WalletEntity>,
     transactions: List<TransactionEntity>,
+    syncStatus: String,
+    onSyncCryptoAndRates: () -> Unit,
     onUpdateUsdRate: (Double) -> Unit,
     onAddTransaction: () -> Unit,
     onSettleClick: (TransactionEntity) -> Unit,
@@ -53,6 +59,14 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (syncStatus.isNotBlank()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+                    Text(syncStatus, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -77,16 +91,29 @@ fun DashboardScreen(
                         }
                     }
 
-                    Text(
-                        "${formatMoney(summary.totalEgp)} ج.م",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "≈ $${formatMoney(summary.totalUsd)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                "${formatMoney(summary.totalEgp)} ج.م",
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "≈ $${formatMoney(summary.totalUsd)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        FilledTonalButton(onClick = onSyncCryptoAndRates) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("تحديث API", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
 
                     HorizontalDivider()
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -157,7 +184,7 @@ fun DashboardScreen(
         if (transactions.isEmpty()) {
             item {
                 Text(
-                    "لسه مفيش معاملات مسجلة. ابدأ بإضافة محافظك أو سجل أول معاملة!",
+                    "لسه مفيش معاملات مسجلة. ابدأ بإضافة محافظك أو سحب رسائل الـ SMS!",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -339,7 +366,7 @@ fun WalletsScreen(
                             w.phoneNumber.takeIf { it.isNotBlank() },
                             w.last4Digits.takeIf { it.isNotBlank() }?.let { "****$it" },
                             w.senderId.takeIf { it.isNotBlank() },
-                            w.simSubscriptionId?.let { "SIM Sub#$it" }
+                            w.simSubscriptionId?.let { "SIM#$it" }
                         ).joinToString(" • ").ifBlank { w.type.labelAr }
                         Text(details, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -439,16 +466,184 @@ fun BusinessAndLogsScreen(
 }
 
 @Composable
+fun SmsArchiveScreen(
+    smsList: List<SmsArchiveEntity>,
+    wallets: List<WalletEntity>,
+    hasCloudSync: Boolean,
+    syncStatus: String,
+    onScanInbox: () -> Unit,
+    onRequestSmsPermission: () -> Unit,
+    onPullCloudSms: () -> Unit,
+    onApproveDuplicate: (SmsArchiveEntity) -> Unit
+) {
+    val context = LocalContext.current
+    var search by remember { mutableStateOf("") }
+    var dirFilter by remember { mutableStateOf("ALL") }
+    var timeFilter by remember { mutableStateOf("ALL") }
+    var walletFilter by remember { mutableStateOf<Long?>(null) }
+
+    val now = System.currentTimeMillis()
+    val filtered = smsList.filter { s ->
+        val matchesDir = when (dirFilter) {
+            "IN" -> s.direction == SmsDirection.IN
+            "OUT" -> s.direction == SmsDirection.OUT
+            "DUP" -> s.status == SmsProcessStatus.POSSIBLE_DUPLICATE
+            else -> true
+        }
+        val matchesTime = when (timeFilter) {
+            "TODAY" -> now - s.timestamp <= 86_400_000L
+            "WEEK" -> now - s.timestamp <= 7 * 86_400_000L
+            else -> true
+        }
+        val matchesWallet = walletFilter == null || s.walletId == walletFilter
+        val q = search.trim()
+        val matchesQuery = q.isEmpty() ||
+            s.rawText.contains(q, ignoreCase = true) ||
+            s.sender.contains(q, ignoreCase = true) ||
+            s.walletName.contains(q, ignoreCase = true) ||
+            s.counterparty.contains(q, ignoreCase = true) ||
+            (s.parsedAmount?.toString()?.contains(q) == true)
+
+        matchesDir && matchesTime && matchesWallet && matchesQuery
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("سجل رسائل SMS", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (hasCloudSync) {
+                        OutlinedButton(
+                            onClick = onPullCloudSms,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("سحابة", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            if (SmsInboxScanner.hasReadSmsPermission(context)) onScanInbox()
+                            else onRequestSmsPermission()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("سحب القديمة", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+        }
+
+        if (syncStatus.isNotBlank()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+                    Text(syncStatus, modifier = Modifier.padding(10.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        item {
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                label = { Text("ابحث بمبلغ، رقم، اسم مرسل، أو نص الرسالة...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        item {
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("ALL" to "الكل", "IN" to "استلام (+)", "OUT" to "صرف (-)", "DUP" to "محتمل تكرار").forEach { (k, l) ->
+                    FilterChip(selected = dirFilter == k, onClick = { dirFilter = k }, label = { Text(l) })
+                }
+                listOf("ALL" to "كل الأوقات", "TODAY" to "24 ساعة", "WEEK" to "7 أيام").forEach { (k, l) ->
+                    FilterChip(selected = timeFilter == k, onClick = { timeFilter = k }, label = { Text(l) })
+                }
+            }
+        }
+
+        if (wallets.isNotEmpty()) {
+            item {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(selected = walletFilter == null, onClick = { walletFilter = null }, label = { Text("كل المحافظ") })
+                    wallets.forEach { w ->
+                        FilterChip(
+                            selected = walletFilter == w.id,
+                            onClick = { walletFilter = if (walletFilter == w.id) null else w.id },
+                            label = { Text(w.name) }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                Text(
+                    "مفيش رسائل مطابقة. اضغط 'سحب القديمة' لجلب رسائل البنوك والمحافظ من صندوق الوارد.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            items(filtered, key = { it.id }) { sms ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${sms.walletName} (${sms.sender})", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+                            sms.parsedAmount?.let { amt ->
+                                val sign = if (sms.direction == SmsDirection.IN) "+" else if (sms.direction == SmsDirection.OUT) "-" else ""
+                                Text(
+                                    "$sign${formatMoney(amt)} ج",
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (sms.direction == SmsDirection.IN) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                        Text(sms.rawText, style = MaterialTheme.typography.bodySmall)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(formatTime(sms.timestamp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (sms.status == SmsProcessStatus.POSSIBLE_DUPLICATE) {
+                                OutlinedButton(
+                                    onClick = { onApproveDuplicate(sms) },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                                ) {
+                                    Text("اعتماد كمعاملة مستقلة", style = MaterialTheme.typography.labelSmall)
+                                }
+                            } else {
+                                Text(sms.status.labelAr, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SettingsAndOtaScreen(
     settings: AppSettings,
     onUpdateFeeConfig: (Double, Double) -> Unit,
-    onToggleForwarder: (Boolean) -> Unit
+    onToggleForwarder: (Boolean) -> Unit,
+    onUpdateCloudSync: (String, String) -> Unit,
+    onRequestSmsPermissions: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var feeRateText by remember(settings.defaultFeeRate) { mutableStateOf(settings.defaultFeeRate.toString()) }
     var minFeeText by remember(settings.minFeeEgp) { mutableStateOf(settings.minFeeEgp.toString()) }
+    var syncUrlText by remember(settings.cloudSyncUrl) { mutableStateOf(settings.cloudSyncUrl) }
+    var syncKeyText by remember(settings.cloudSyncKey) { mutableStateOf(settings.cloudSyncKey) }
 
     var checking by remember { mutableStateOf(false) }
     var releaseInfo by remember { mutableStateOf<ReleaseInfo?>(null) }
@@ -461,7 +656,44 @@ fun SettingsAndOtaScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("الإعدادات والتحديثات (OTA)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("الإعدادات والصلاحيات والتحديثات", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("صلاحيات الالتقاط التلقائي", fontWeight = FontWeight.Bold)
+                    Button(onClick = onRequestSmsPermissions, modifier = Modifier.fillMaxWidth()) {
+                        Text("1. تفعيل صلاحية قراءة واستقبال الـ SMS")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("2. تفعيل قراءة إشعارات InstaPay و Telda")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            }
+                            context.startActivity(intent)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("3. استثناء التطبيق من توفير البطارية")
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        Text(
+                            "ملحوظة أندرويد 13+: لو زر الإشعارات مقفول، افتح معلومات التطبيق -> الثلاث نقط فوق -> Allow restricted settings.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
         }
 
         item {
@@ -499,22 +731,42 @@ fun SettingsAndOtaScreen(
 
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("وضع الموبايل المساعد (Forwarder)", fontWeight = FontWeight.Bold)
-                        Text(
-                            "قريباً في المرحلة الثانية: هيتفعل مع تسجيل الدخول بالمزامنة السحابية عشان يبعت رسايل الموبايل التاني لحسابك",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("المزامنة السحابية ووضع الموبايل المساعد (Forwarder)", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = syncUrlText,
+                        onValueChange = { syncUrlText = it },
+                        label = { Text("رابط Firebase Realtime DB (مثال: https://xxx.firebaseio.com)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = syncKeyText,
+                        onValueChange = { syncKeyText = it },
+                        label = { Text("كود الربط السري (نفس الكود على الموبايلين)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = { onUpdateCloudSync(syncUrlText, syncKeyText) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("حفظ إعدادات السحابة") }
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("تفعيل وضع الموبايل المساعد (Forwarder)", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "شغّله على الموبايل التاني فقط لرفع رسائل الـ SMS بالواي فاي",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = settings.forwarderMode, onCheckedChange = onToggleForwarder)
                     }
-                    Switch(checked = settings.forwarderMode, onCheckedChange = onToggleForwarder)
                 }
             }
         }
@@ -539,11 +791,7 @@ fun SettingsAndOtaScreen(
                                     otaStatus = "جاري التحقق من GitHub Releases..."
                                     OtaUpdater.checkLatestRelease().onSuccess { info ->
                                         releaseInfo = info
-                                        otaStatus = if (info.isNewer) {
-                                            "يتوفر إصدار جديد: ${info.tagName}"
-                                        } else {
-                                            "أنت على أحدث إصدار (${info.tagName})"
-                                        }
+                                        otaStatus = if (info.isNewer) "يتوفر إصدار جديد: ${info.tagName}" else "أنت على أحدث إصدار (${info.tagName})"
                                     }.onFailure { err ->
                                         otaStatus = err.message ?: "تعذر التحقق"
                                     }
@@ -555,15 +803,11 @@ fun SettingsAndOtaScreen(
                         }
                     }
 
-                    if (otaStatus.isNotBlank()) {
-                        Text(otaStatus, style = MaterialTheme.typography.bodySmall)
-                    }
-
+                    if (otaStatus.isNotBlank()) Text(otaStatus, style = MaterialTheme.typography.bodySmall)
                     downloadProgress?.let { prog ->
                         LinearProgressIndicator(progress = { prog }, modifier = Modifier.fillMaxWidth())
                         Text("${(prog * 100).toInt()}%", style = MaterialTheme.typography.labelSmall)
                     }
-
                     releaseInfo?.takeIf { it.isNewer }?.let { info ->
                         Button(
                             enabled = downloadProgress == null,

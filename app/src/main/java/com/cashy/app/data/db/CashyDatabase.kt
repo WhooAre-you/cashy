@@ -6,12 +6,13 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.cashy.app.data.model.SmsArchiveEntity
 import com.cashy.app.data.model.TransactionEntity
 import com.cashy.app.data.model.WalletEntity
 
 @Database(
-    entities = [WalletEntity::class, TransactionEntity::class],
-    version = 2,
+    entities = [WalletEntity::class, TransactionEntity::class, SmsArchiveEntity::class],
+    version = 3,
     exportSchema = false
 )
 abstract class CashyDatabase : RoomDatabase() {
@@ -28,6 +29,35 @@ abstract class CashyDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN referenceId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN awaitingBankConfirm INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sms_archive (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        smsHash TEXT NOT NULL,
+                        sender TEXT NOT NULL,
+                        simSubscriptionId INTEGER,
+                        walletId INTEGER,
+                        walletName TEXT NOT NULL,
+                        rawText TEXT NOT NULL,
+                        parsedAmount REAL,
+                        direction TEXT NOT NULL,
+                        counterparty TEXT NOT NULL,
+                        referenceId TEXT NOT NULL,
+                        parsedBalance REAL,
+                        status TEXT NOT NULL,
+                        linkedTransactionId INTEGER,
+                        timestamp INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_sms_archive_smsHash ON sms_archive(smsHash)")
+            }
+        }
+
         fun getInstance(context: Context): CashyDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -35,7 +65,7 @@ abstract class CashyDatabase : RoomDatabase() {
                     CashyDatabase::class.java,
                     "cashy.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

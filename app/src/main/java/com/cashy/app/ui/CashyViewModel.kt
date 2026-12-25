@@ -5,18 +5,13 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cashy.app.CashyApp
 import com.cashy.app.data.AppSettings
-import com.cashy.app.data.model.AccountMode
-import com.cashy.app.data.model.SettlementStatus
-import com.cashy.app.data.model.TransactionEntity
-import com.cashy.app.data.model.TransactionSource
-import com.cashy.app.data.model.TransactionType
-import com.cashy.app.data.model.WalletEntity
-import com.cashy.app.data.model.WalletType
+import com.cashy.app.data.model.*
 import com.cashy.app.domain.FeeCalculator
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
+import com.cashy.app.domain.SmsInboxScanner
+import com.cashy.app.domain.SmsProcessor
+import com.cashy.app.sync.CloudSyncService
+import com.cashy.app.sync.CryptoSyncService
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -43,6 +38,12 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
     val transactions: StateFlow<List<TransactionEntity>> = dao.observeTransactions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val smsArchive: StateFlow<List<SmsArchiveEntity>> = dao.observeSmsArchive()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _syncStatus = MutableStateFlow("")
+    val syncStatus: StateFlow<String> = _syncStatus.asStateFlow()
+
     val summary: StateFlow<DashboardSummary> = combine(wallets, transactions, settings) { wList, tList, cfg ->
         val rate = cfg.usdToEgpRate
         var totalEgp = 0.0
@@ -60,8 +61,7 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
             when (t.type) {
                 TransactionType.INCOME -> inc += t.amount
                 TransactionType.EXPENSE -> exp += t.amount
-                TransactionType.RECONCILE -> { /* tracked via note/wallet */ }
-                TransactionType.TRANSFER -> { /* neutral */ }
+                else -> Unit
             }
             if (t.settlementStatus == SettlementStatus.PENDING) {
                 pendingTotal += t.amount
@@ -86,6 +86,7 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
     fun updateUsdRate(rate: Double) = settingsRepo.updateUsdRate(rate)
     fun updateFeeConfig(ratePercent: Double, minFee: Double) = settingsRepo.updateFeeConfig(ratePercent, minFee)
     fun setForwarderMode(enabled: Boolean) = settingsRepo.setForwarderMode(enabled)
+    fun updateCloudSync(url: String, key: String) = settingsRepo.updateCloudSync(url, key)
 
     fun saveWallet(wallet: WalletEntity) {
         viewModelScope.launch {
@@ -122,8 +123,6 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
                 counterparty = counterparty,
                 source = TransactionSource.MANUAL,
                 settlementStatus = if (isBusinessIncome) SettlementStatus.PENDING else SettlementStatus.NONE,
-                withFee = false,
-                feeAmount = 0.0,
                 timestamp = System.currentTimeMillis()
             )
             applyBalanceDelta(tx, sign = 1.0)
@@ -175,17 +174,75 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
             val diff = actualBalance - wallet.balance
             if (diff == 0.0) return@launch
             dao.updateWallet(wallet.copy(balance = actualBalance, updatedAt = System.currentTimeMillis()))
-            val tx = TransactionEntity(
-                walletId = walletId,
-                type = if (diff > 0) TransactionType.INCOME else TransactionType.EXPENSE,
-                amount = abs(diff),
-                note = "$reason (${wallet.name})",
-                source = TransactionSource.RECONCILE,
-                settlementStatus = SettlementStatus.NONE,
-                timestamp = System.currentTimeMillis()
+            dao.insertTransaction(
+                TransactionEntity(
+                    walletId = walletId,
+                    type = if (diff > 0) TransactionType.INCOME else TransactionType.EXPENSE,
+                    amount = abs(diff),
+                    note = "$reason (${wallet.name})",
+                    source = TransactionSource.RECONCILE,
+                    settlementStatus = SettlementStatus.NONE,
+                    timestamp = System.currentTimeMillis()
+                )
             )
-            dao.insertTransaction(tx)
         }
+    }
+
+    fun scanHistoricalSms() {
+        viewModelScope.launch {
+            _syncStatus.value = "جاري سحب رسائل الـ SMS المالية..."
+            val count = SmsInboxScanner.scanHistoricalInbox(app)
+            _syncStatus.value = "تم فحص وسحب $count رسالة مالية للأرشيف"
+        }
+    }
+
+    fun approvePossibleDuplicate(sms: SmsArchiveEntity) {
+        viewModelScope.launch {
+            SmsProcessor.approvePossibleDuplicate(app, sms)
+            _syncStatus.value = "تم اعتماد المعاملة وإضافتها للرصيد"
+        }
+    }
+
+    fun pullCloudForwardedSms() {
+        viewModelScope.launch {
+            val cfg = settings.value
+            _syncStatus.value = "جاري جلب الرسائل من الموبايل المساعد..."
+            CloudSyncService.pullForwardedSms(app, cfg.cloudSyncUrl, cfg.cloudSyncKey)
+                .onSuccess { n -> _syncStatus.value = "تمت مزامنة $n رسالة من السحابة" }
+                .onFailure { e -> _syncStatus.value = e.message ?: "فشلت المزامنة" }
+        }
+    }
+
+    fun syncCryptoAndRates() {
+        viewModelScope.launch {
+            _syncStatus.value = "جاري تحديث سعر الدولار والكريبتو..."
+            val msgs = mutableListOf<String>()
+            CryptoSyncService.fetchUsdToEgpRate().onSuccess { rate ->
+                settingsRepo.updateUsdRate(rate)
+                msgs.add("الدولار: ${String.format("%.2f", rate)}ج")
+            }
+
+            val cryptoWallets = wallets.value.filter { it.type == WalletType.CRYPTO_API && it.apiKey.isNotBlank() && it.apiSecret.isNotBlank() }
+            for (w in cryptoWallets) {
+                val idLower = "${w.senderId} ${w.name}".lowercase()
+                val res = if (idLower.contains("bybit")) {
+                    CryptoSyncService.fetchBybitUsd(w.apiKey, w.apiSecret)
+                } else {
+                    CryptoSyncService.fetchBinanceSpotUsd(w.apiKey, w.apiSecret)
+                }
+                res.onSuccess { usd ->
+                    dao.updateWallet(w.copy(balance = usd, updatedAt = System.currentTimeMillis()))
+                    msgs.add("${w.name}: $${String.format("%.2f", usd)}")
+                }.onFailure { err ->
+                    msgs.add("${w.name}: ${err.message}")
+                }
+            }
+            _syncStatus.value = if (msgs.isEmpty()) "تم تحديث سعر الصرف" else msgs.joinToString(" • ")
+        }
+    }
+
+    fun clearSyncStatus() {
+        _syncStatus.value = ""
     }
 
     private suspend fun applyBalanceDelta(tx: TransactionEntity, sign: Double) {

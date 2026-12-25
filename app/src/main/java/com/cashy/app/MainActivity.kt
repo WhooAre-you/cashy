@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -49,8 +50,10 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
     val context = LocalContext.current
     val wallets by vm.wallets.collectAsStateWithLifecycle()
     val transactions by vm.transactions.collectAsStateWithLifecycle()
+    val smsArchive by vm.smsArchive.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
+    val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableIntStateOf(0) }
     var showAddWallet by remember { mutableStateOf(false) }
@@ -65,6 +68,14 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) activeSims = SimHelper.getActiveSims(context)
+    }
+
+    val smsPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        if (perms[Manifest.permission.READ_SMS] == true) {
+            vm.scanHistoricalSms()
+        }
     }
 
     Scaffold(
@@ -94,6 +105,12 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
                 NavigationBarItem(
                     selected = currentTab == 3,
                     onClick = { currentTab = 3 },
+                    icon = { Icon(Icons.Default.Sms, contentDescription = null) },
+                    label = { Text("الرسائل") }
+                )
+                NavigationBarItem(
+                    selected = currentTab == 4,
+                    onClick = { currentTab = 4 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                     label = { Text("الإعدادات") }
                 )
@@ -107,6 +124,8 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
                     settings = settings,
                     wallets = wallets,
                     transactions = transactions,
+                    syncStatus = syncStatus,
+                    onSyncCryptoAndRates = vm::syncCryptoAndRates,
                     onUpdateUsdRate = vm::updateUsdRate,
                     onAddTransaction = { showAddTx = true },
                     onSettleClick = { settlingTx = it },
@@ -131,10 +150,26 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
                     onSettleClick = { settlingTx = it },
                     onEditTxClick = { editingTx = it }
                 )
-                3 -> SettingsAndOtaScreen(
+                3 -> SmsArchiveScreen(
+                    smsList = smsArchive,
+                    wallets = wallets,
+                    hasCloudSync = settings.cloudSyncUrl.isNotBlank(),
+                    syncStatus = syncStatus,
+                    onScanInbox = vm::scanHistoricalSms,
+                    onRequestSmsPermission = {
+                        smsPermLauncher.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+                    },
+                    onPullCloudSms = vm::pullCloudForwardedSms,
+                    onApproveDuplicate = vm::approvePossibleDuplicate
+                )
+                4 -> SettingsAndOtaScreen(
                     settings = settings,
                     onUpdateFeeConfig = vm::updateFeeConfig,
-                    onToggleForwarder = vm::setForwarderMode
+                    onToggleForwarder = vm::setForwarderMode,
+                    onUpdateCloudSync = vm::updateCloudSync,
+                    onRequestSmsPermissions = {
+                        smsPermLauncher.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+                    }
                 )
             }
         }
