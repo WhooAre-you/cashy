@@ -51,6 +51,34 @@ object SmsInboxScanner {
                 }
             }
         }
+        // Auto-seed balance from latest SMS for wallets still at 0.0
+        val dao = com.cashy.app.data.db.CashyDatabase.getInstance(context).cashyDao()
+        val wallets = dao.getAllWalletsOnce()
+        val smsUri = Uri.parse("content://sms/inbox")
+        for (w in wallets) {
+            if (w.balance == 0.0 && w.type != com.cashy.app.data.model.WalletType.CRYPTO_API) {
+                context.contentResolver.query(smsUri, projection, null, null, "date DESC")?.use { c ->
+                    val aIdx = c.getColumnIndex("address")
+                    val bIdx = c.getColumnIndex("body")
+                    val sIdx = c.getColumnIndex("sub_id")
+                    var checked = 0
+                    while (c.moveToNext() && checked < maxCount) {
+                        checked++
+                        val s = if (aIdx >= 0) c.getString(aIdx).orEmpty() else ""
+                        val b = if (bIdx >= 0) c.getString(bIdx).orEmpty() else ""
+                        val sid = if (sIdx >= 0) c.getInt(sIdx).takeIf { it > 0 } else null
+                        val p = TransactionParser.parse(s, b)
+                        if (p.isFinancial && p.parsedBalance != null) {
+                            val matched = SmsProcessor.matchWallet(listOf(w), s, sid, p.last4Digits)
+                            if (matched != null) {
+                                dao.updateWallet(w.copy(balance = p.parsedBalance, updatedAt = System.currentTimeMillis()))
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+        }
         imported
     }
 }

@@ -249,14 +249,27 @@ fun AddEditWalletDialog(
                     }
                 }
 
-                OutlinedTextField(
-                    value = balanceText,
-                    onValueChange = { balanceText = it },
-                    label = { Text(if (type == WalletType.CRYPTO_API) "الرصيد المبدئي ($) - اختياري" else "الرصيد الحالي (ج.م)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (type != WalletType.CRYPTO_API) {
+                    OutlinedTextField(
+                        value = balanceText,
+                        onValueChange = { balanceText = it },
+                        label = {
+                            Text(
+                                if (type == WalletType.CASH) "الرصيد الحالي (ج.م)"
+                                else "الرصيد الحالي (اختياري - بيتسحب من رسائل SMS)"
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Text(
+                        "هيتم سحب الرصيد أوتوماتيك من الـ API أول ما تدوس حفظ.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         },
         confirmButton = {

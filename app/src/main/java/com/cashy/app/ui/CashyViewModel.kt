@@ -90,10 +90,27 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveWallet(wallet: WalletEntity) {
         viewModelScope.launch {
-            if (wallet.id == 0L) {
+            val savedId = if (wallet.id == 0L) {
                 dao.insertWallet(wallet.copy(updatedAt = System.currentTimeMillis()))
             } else {
                 dao.updateWallet(wallet.copy(updatedAt = System.currentTimeMillis()))
+                wallet.id
+            }
+            if (wallet.type == WalletType.CRYPTO_API && wallet.apiKey.isNotBlank() && wallet.apiSecret.isNotBlank()) {
+                val savedWallet = dao.getWalletById(savedId) ?: return@launch
+                _syncStatus.value = "جاري سحب رصيد ${savedWallet.name} أوتوماتيك..."
+                val idLower = "${savedWallet.senderId} ${savedWallet.name}".lowercase()
+                val res = if (idLower.contains("bybit")) {
+                    CryptoSyncService.fetchBybitUsd(savedWallet.apiKey, savedWallet.apiSecret)
+                } else {
+                    CryptoSyncService.fetchBinanceSpotUsd(savedWallet.apiKey, savedWallet.apiSecret)
+                }
+                res.onSuccess { usd ->
+                    dao.updateWallet(savedWallet.copy(balance = usd, updatedAt = System.currentTimeMillis()))
+                    _syncStatus.value = "تم سحب رصيد ${savedWallet.name}: $${String.format("%.2f", usd)}"
+                }.onFailure { err ->
+                    _syncStatus.value = "${savedWallet.name}: ${err.message}"
+                }
             }
         }
     }
