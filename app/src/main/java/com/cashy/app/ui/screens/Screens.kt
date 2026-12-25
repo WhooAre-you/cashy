@@ -509,7 +509,7 @@ fun SettingsAndOtaScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("وضع الموبايل المساعد (Forwarder)", fontWeight = FontWeight.Bold)
                         Text(
-                            "فعّله على الموبايل التاني فقط لرفع رسائل الـ SMS لحسابك (المرحلة الثانية)",
+                            "قريباً في المرحلة الثانية: هيتفعل مع تسجيل الدخول بالمزامنة السحابية عشان يبعت رسايل الموبايل التاني لحسابك",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

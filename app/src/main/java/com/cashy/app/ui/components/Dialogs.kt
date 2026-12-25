@@ -20,7 +20,42 @@ fun formatMoney(value: Double): String {
     return String.format(Locale.US, "%,.0f", value)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+private data class WalletPreset(
+    val label: String,
+    val defaultName: String,
+    val senderId: String
+)
+
+private val bankPresets = listOf(
+    WalletPreset("بنك مصر", "إنستا باي - بنك مصر", "BanqueMisr"),
+    WalletPreset("البنك الأهلي", "إنستا باي - الأهلي", "NBE"),
+    WalletPreset("تيلدا", "تيلدا (Telda)", "Telda"),
+    WalletPreset("فوري باي", "فوري باي (الكارت الأصفر)", "Fawry"),
+    WalletPreset("إنستا باي", "إنستا باي", "InstaPay"),
+    WalletPreset("أخرى", "", "")
+)
+
+private val telecomPresets = listOf(
+    WalletPreset("فودافون كاش", "فودافون كاش", "VF-Cash"),
+    WalletPreset("اتصالات كاش", "اتصالات كاش", "EtisalatCash"),
+    WalletPreset("أورانج كاش", "أورانج كاش", "OrangeCash"),
+    WalletPreset("وي باي", "وي باي", "WEPay"),
+    WalletPreset("أخرى", "", "")
+)
+
+private val cryptoPresets = listOf(
+    WalletPreset("Binance", "Binance", "Binance"),
+    WalletPreset("Bybit", "Bybit", "Bybit"),
+    WalletPreset("أخرى", "", "")
+)
+
+private val cashPresets = listOf(
+    WalletPreset("كاش في إيدي", "كاش في إيدي", ""),
+    WalletPreset("خزنة", "خزنة", ""),
+    WalletPreset("أخرى", "", "")
+)
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AddEditWalletDialog(
     existing: WalletEntity? = null,
@@ -39,6 +74,16 @@ fun AddEditWalletDialog(
     var senderId by remember { mutableStateOf(existing?.senderId ?: "") }
     var selectedSimId by remember { mutableStateOf(existing?.simSubscriptionId) }
     var customFeeText by remember { mutableStateOf(existing?.customFeeRate?.toString() ?: "") }
+    var apiKey by remember { mutableStateOf(existing?.apiKey ?: "") }
+    var apiSecret by remember { mutableStateOf(existing?.apiSecret ?: "") }
+    var selectedPresetLabel by remember { mutableStateOf(if (existing == null) "" else "أخرى") }
+
+    val currentPresets = when (type) {
+        WalletType.BANK_CARD -> bankPresets
+        WalletType.TELECOM_WALLET -> telecomPresets
+        WalletType.CRYPTO_API -> cryptoPresets
+        WalletType.CASH -> cashPresets
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -50,62 +95,71 @@ fun AddEditWalletDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("النوع:", style = MaterialTheme.typography.labelMedium)
+                Text("1) النوع:", style = MaterialTheme.typography.labelMedium)
                 WalletType.entries.forEach { wt ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        RadioButton(selected = type == wt, onClick = { type = wt })
+                        RadioButton(
+                            selected = type == wt,
+                            onClick = {
+                                if (type != wt) {
+                                    type = wt
+                                    selectedPresetLabel = ""
+                                    if (existing == null) {
+                                        name = ""
+                                        senderId = ""
+                                    }
+                                }
+                            }
+                        )
                         Text(wt.labelAr, style = MaterialTheme.typography.bodySmall)
                     }
                 }
 
                 HorizontalDivider()
-                Text("تصنيف الحساب:", style = MaterialTheme.typography.labelMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AccountMode.entries.forEach { am ->
+                Text("2) اختر الجهة / المزود:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    currentPresets.forEach { preset ->
                         FilterChip(
-                            selected = mode == am,
-                            onClick = { mode = am },
-                            label = { Text(am.labelAr) }
+                            selected = selectedPresetLabel == preset.label,
+                            onClick = {
+                                selectedPresetLabel = preset.label
+                                if (preset.label != "أخرى") {
+                                    name = preset.defaultName
+                                    senderId = preset.senderId
+                                } else if (existing == null) {
+                                    name = ""
+                                    senderId = ""
+                                }
+                            },
+                            label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                 }
 
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("اسم المحفظة / الخط") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (type == WalletType.TELECOM_WALLET) {
+                if (selectedPresetLabel == "أخرى" || name.isNotBlank() || existing != null) {
                     OutlinedTextField(
-                        value = phone,
-                        onValueChange = { phone = it },
-                        label = { Text("رقم الخط (مثال: 0100...)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("الاسم الظاهر في البرنامج") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (activeSims.isEmpty()) {
-                        OutlinedButton(onClick = onRequestPhonePermission, modifier = Modifier.fillMaxWidth()) {
-                            Text("قراءة شرائح الموبايل (Subscription ID)")
-                        }
-                    } else {
-                        Text("ربط بشريحة على هذا الموبايل:", style = MaterialTheme.typography.labelSmall)
-                        activeSims.forEach { sim ->
-                            FilterChip(
-                                selected = selectedSimId == sim.subscriptionId,
-                                onClick = {
-                                    selectedSimId = if (selectedSimId == sim.subscriptionId) null else sim.subscriptionId
-                                },
-                                label = { Text(sim.displayLabel) }
-                            )
-                        }
-                    }
+                }
+
+                if (type == WalletType.BANK_CARD && selectedPresetLabel == "أخرى") {
+                    OutlinedTextField(
+                        value = senderId,
+                        onValueChange = { senderId = it },
+                        label = { Text("اسم المرسل في SMS (مثال: CIB, QNB)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 if (type == WalletType.BANK_CARD) {
@@ -117,30 +171,88 @@ fun AddEditWalletDialog(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
+
+                if (type == WalletType.TELECOM_WALLET) {
+                    if (activeSims.isEmpty()) {
+                        OutlinedButton(onClick = onRequestPhonePermission, modifier = Modifier.fillMaxWidth()) {
+                            Text("قراءة شرائح الموبايل تلقائياً")
+                        }
+                    } else {
+                        Text("ربط بشريحة على هذا الموبايل (اختياري):", style = MaterialTheme.typography.labelSmall)
+                        activeSims.forEach { sim ->
+                            FilterChip(
+                                selected = selectedSimId == sim.subscriptionId,
+                                onClick = {
+                                    if (selectedSimId == sim.subscriptionId) {
+                                        selectedSimId = null
+                                    } else {
+                                        selectedSimId = sim.subscriptionId
+                                        if (sim.phoneNumber.isNotBlank()) {
+                                            phone = sim.phoneNumber
+                                        }
+                                    }
+                                },
+                                label = { Text(sim.displayLabel) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
-                        value = senderId,
-                        onValueChange = { senderId = it },
-                        label = { Text("اسم المرسل (مثال: Telda, Fawry, BanqueMisr)") },
+                        value = phone,
+                        onValueChange = { phone = it },
+                        label = { Text("رقم الخط (يتعبى تلقائياً لو متاح أو اكتبه)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
 
-                if (mode == AccountMode.BUSINESS) {
+                if (type == WalletType.CRYPTO_API) {
                     OutlinedTextField(
-                        value = customFeeText,
-                        onValueChange = { customFeeText = it },
-                        label = { Text("نسبة رسوم خاصة % (اختياري)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("API Key (Read-Only)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = apiSecret,
+                        onValueChange = { apiSecret = it },
+                        label = { Text("API Secret (Read-Only)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                if (type != WalletType.CRYPTO_API) {
+                    HorizontalDivider()
+                    Text("تصنيف الحساب:", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AccountMode.entries.forEach { am ->
+                            FilterChip(
+                                selected = mode == am,
+                                onClick = { mode = am },
+                                label = { Text(am.labelAr) }
+                            )
+                        }
+                    }
+
+                    if (mode == AccountMode.BUSINESS) {
+                        OutlinedTextField(
+                            value = customFeeText,
+                            onValueChange = { customFeeText = it },
+                            label = { Text("نسبة رسوم خاصة % (اختياري)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
 
                 OutlinedTextField(
                     value = balanceText,
                     onValueChange = { balanceText = it },
-                    label = { Text(if (type == WalletType.CRYPTO_API) "الرصيد بالدولار ($)" else "الرصيد الحالي (ج.م)") },
+                    label = { Text(if (type == WalletType.CRYPTO_API) "الرصيد المبدئي ($) - اختياري" else "الرصيد الحالي (ج.م)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -150,21 +262,25 @@ fun AddEditWalletDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val cleanName = name.trim()
+                    val cleanName = name.trim().ifBlank {
+                        currentPresets.firstOrNull { it.label == selectedPresetLabel }?.defaultName.orEmpty()
+                    }
                     if (cleanName.isNotEmpty()) {
                         onSave(
                             WalletEntity(
                                 id = existing?.id ?: 0L,
                                 name = cleanName,
                                 type = type,
-                                accountMode = mode,
+                                accountMode = if (type == WalletType.CRYPTO_API) AccountMode.PERSONAL else mode,
                                 currency = if (type == WalletType.CRYPTO_API) "USD" else "EGP",
                                 balance = balanceText.toDoubleOrNull() ?: 0.0,
                                 phoneNumber = phone.trim(),
                                 last4Digits = last4.trim(),
                                 senderId = senderId.trim(),
                                 simSubscriptionId = selectedSimId,
-                                customFeeRate = customFeeText.toDoubleOrNull()
+                                customFeeRate = customFeeText.toDoubleOrNull(),
+                                apiKey = apiKey.trim(),
+                                apiSecret = apiSecret.trim()
                             )
                         )
                     }

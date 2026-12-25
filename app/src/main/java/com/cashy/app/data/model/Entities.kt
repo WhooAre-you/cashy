@@ -49,6 +49,8 @@ data class WalletEntity(
     val senderId: String = "",
     val simSubscriptionId: Int? = null,
     val customFeeRate: Double? = null,
+    val apiKey: String = "",
+    val apiSecret: String = "",
     val updatedAt: Long = System.currentTimeMillis()
 )
 
