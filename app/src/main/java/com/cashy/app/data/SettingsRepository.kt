@@ -1,0 +1,51 @@
+package com.cashy.app.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class AppSettings(
+    val usdToEgpRate: Double = 50.5,
+    val defaultFeeRate: Double = 2.0,
+    val minFeeEgp: Double = 5.0,
+    val forwarderMode: Boolean = false
+)
+
+class SettingsRepository(context: Context) {
+    private val prefs = context.getSharedPreferences("cashy_settings", Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(load())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private fun load(): AppSettings {
+        return AppSettings(
+            usdToEgpRate = prefs.getFloat("usd_rate", 50.5f).toDouble(),
+            defaultFeeRate = prefs.getFloat("default_fee_rate", 2.0f).toDouble(),
+            minFeeEgp = prefs.getFloat("min_fee_egp", 5.0f).toDouble(),
+            forwarderMode = prefs.getBoolean("forwarder_mode", false)
+        )
+    }
+
+    fun updateUsdRate(rate: Double) {
+        if (rate <= 0) return
+        prefs.edit().putFloat("usd_rate", rate.toFloat()).apply()
+        _settings.value = _settings.value.copy(usdToEgpRate = rate)
+    }
+
+    fun updateFeeConfig(ratePercent: Double, minFee: Double) {
+        prefs.edit()
+            .putFloat("default_fee_rate", ratePercent.coerceAtLeast(0.0).toFloat())
+            .putFloat("min_fee_egp", minFee.coerceAtLeast(0.0).toFloat())
+            .apply()
+        _settings.value = _settings.value.copy(
+            defaultFeeRate = ratePercent.coerceAtLeast(0.0),
+            minFeeEgp = minFee.coerceAtLeast(0.0)
+        )
+    }
+
+    fun setForwarderMode(enabled: Boolean) {
+        prefs.edit().putBoolean("forwarder_mode", enabled).apply()
+        _settings.value = _settings.value.copy(forwarderMode = enabled)
+    }
+}
