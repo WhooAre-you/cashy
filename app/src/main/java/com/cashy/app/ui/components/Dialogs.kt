@@ -27,19 +27,19 @@ private data class WalletPreset(
 )
 
 private val bankPresets = listOf(
-    WalletPreset("بنك مصر", "إنستا باي - بنك مصر", "BanqueMisr"),
-    WalletPreset("البنك الأهلي", "إنستا باي - الأهلي", "NBE"),
-    WalletPreset("تيلدا", "تيلدا (Telda)", "Telda"),
-    WalletPreset("فوري باي", "فوري باي (الكارت الأصفر)", "Fawry"),
+    WalletPreset("بنك مصر", "إنستا باي - بنك مصر", "BanqueMisr,Banque Misr,BM-Alerts"),
+    WalletPreset("البنك الأهلي", "إنستا باي - الأهلي", "NBE,AlAhly"),
+    WalletPreset("تيلدا", "تيلدا (Telda)", "Telda,BDC"),
+    WalletPreset("فوري باي", "فوري باي (الكارت الأصفر)", "Fawry,FawryPay,myFawry"),
     WalletPreset("إنستا باي", "إنستا باي", "InstaPay"),
     WalletPreset("أخرى", "", "")
 )
 
 private val telecomPresets = listOf(
-    WalletPreset("فودافون كاش", "فودافون كاش", "VF-Cash"),
-    WalletPreset("اتصالات كاش", "اتصالات كاش", "EtisalatCash"),
-    WalletPreset("أورانج كاش", "أورانج كاش", "OrangeCash"),
-    WalletPreset("وي باي", "وي باي", "WEPay"),
+    WalletPreset("فودافون كاش", "فودافون كاش", "VF-Cash,VFCash,VodafoneCash,Vodafone Cash"),
+    WalletPreset("اتصالات كاش", "اتصالات كاش", "EtisalatCash,Etisalat Cash"),
+    WalletPreset("أورانج كاش", "أورانج كاش", "OrangeCash,Orange Cash"),
+    WalletPreset("وي باي", "وي باي", "WEPay,WE-Pay"),
     WalletPreset("أخرى", "", "")
 )
 

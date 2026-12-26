@@ -22,7 +22,7 @@ object TransactionParser {
         "orangecash", "orange cash", "orange-cash",
         "wepay", "we-pay", "we pay",
         "banquemisr", "banque misr", "bm-alerts", "nbe", "alahly",
-        "telda", "fawry", "fawrypay", "instapay",
+        "telda", "bdc", "banque du caire", "fawry", "fawrypay", "instapay",
         "cib", "qnb", "alexbank", "hsbc", "aaib"
     )
 

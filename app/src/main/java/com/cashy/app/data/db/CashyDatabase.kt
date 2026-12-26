@@ -12,7 +12,7 @@ import com.cashy.app.data.model.WalletEntity
 
 @Database(
     entities = [WalletEntity::class, TransactionEntity::class, SmsArchiveEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class CashyDatabase : RoomDatabase() {
@@ -66,16 +66,14 @@ abstract class CashyDatabase : RoomDatabase() {
 
         private val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    DELETE FROM sms_archive
-                    WHERE LOWER(sender) IN ('orange', 'etisalat', 'etisalat eg', 'my etisalat', 'vodafone', 'we')
-                       OR rawText LIKE '%ضريبة دمغة%'
-                       OR rawText LIKE '%شحن خطك%'
-                       OR rawText LIKE '%تويست%'
-                       OR rawText LIKE '%كوينز%'
-                    """.trimIndent()
-                )
+                db.execSQL("DELETE FROM sms_archive WHERE LOWER(sender) IN ('orange', 'etisalat', 'etisalat eg', 'my etisalat', 'vodafone', 'we')")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM sms_archive")
+                db.execSQL("UPDATE wallets SET senderId = 'Telda,BDC' WHERE senderId = 'Telda'")
             }
         }
 
@@ -86,7 +84,7 @@ abstract class CashyDatabase : RoomDatabase() {
                     CashyDatabase::class.java,
                     "cashy.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

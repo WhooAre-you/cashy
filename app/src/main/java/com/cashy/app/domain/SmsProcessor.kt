@@ -207,7 +207,10 @@ object SmsProcessor {
         }
         val sLower = sender.lowercase()
         wallets.firstOrNull { w ->
-            w.senderId.isNotBlank() && sLower.contains(w.senderId.lowercase())
+            w.senderId.isNotBlank() && w.senderId.split(",").any { alias ->
+                val a = alias.trim().lowercase()
+                a.isNotBlank() && sLower.contains(a)
+            }
         }?.let { return it }
         return null
     }
