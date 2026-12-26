@@ -134,6 +134,7 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
                 1 -> WalletsScreen(
                     wallets = wallets,
                     usdRate = settings.usdToEgpRate,
+                    syncStatus = syncStatus,
                     onAddWallet = {
                         activeSims = SimHelper.getActiveSims(context)
                         showAddWallet = true

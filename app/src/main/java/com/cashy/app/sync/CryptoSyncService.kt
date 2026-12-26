@@ -2,10 +2,8 @@ package com.cashy.app.sync
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import javax.crypto.Mac
@@ -13,7 +11,6 @@ import javax.crypto.spec.SecretKeySpec
 
 object CryptoSyncService {
     private val client = OkHttpClient()
-    private val emptyBody = ByteArray(0).toRequestBody("application/x-www-form-urlencoded".toMediaType())
 
     private fun hmacSha256Hex(secret: String, data: String): String {
         val mac = Mac.getInstance("HmacSHA256")
@@ -32,6 +29,30 @@ object CryptoSyncService {
         }
     }
 
+    private fun getBinanceServerTime(): Long {
+        return runCatching {
+            val req = Request.Builder().url("https://api.binance.com/api/v3/time").build()
+            client.newCall(req).execute().use { res ->
+                if (res.isSuccessful) {
+                    JSONObject(res.body?.string() ?: "{}").optLong("serverTime", System.currentTimeMillis())
+                } else System.currentTimeMillis()
+            }
+        }.getOrDefault(System.currentTimeMillis())
+    }
+
+    private fun getBybitServerTimeMs(): Long {
+        return runCatching {
+            val req = Request.Builder().url("https://api.bybit.com/v5/market/time").build()
+            client.newCall(req).execute().use { res ->
+                if (res.isSuccessful) {
+                    val json = JSONObject(res.body?.string() ?: "{}")
+                    val nano = json.optJSONObject("result")?.optString("timeNano")?.toLongOrNull()
+                    if (nano != null && nano > 0) nano / 1_000_000L else System.currentTimeMillis()
+                } else System.currentTimeMillis()
+            }
+        }.getOrDefault(System.currentTimeMillis())
+    }
+
     suspend fun fetchBinanceSpotUsd(apiKey: String, apiSecret: String): Result<Double> = withContext(Dispatchers.IO) {
         runCatching {
             val priceMap = mutableMapOf<String, Double>()
@@ -45,73 +66,96 @@ object CryptoSyncService {
                     }
                 }
             }
+            val btcUsd = priceMap["BTCUSDT"] ?: 0.0
+            val serverTs = getBinanceServerTime()
 
-            val stableCoins = setOf("USDT", "USDC", "BUSD", "FDUSD", "TUSD", "DAI")
-            fun toUsd(asset: String, qty: Double): Double {
-                if (qty <= 0.0) return 0.0
-                return if (asset in stableCoins) qty else qty * (priceMap["${asset}USDT"] ?: 0.0)
+            // 1. Try unified wallet/balance endpoint (Spot + Funding + Earn + Margin + Futures in BTC)
+            if (btcUsd > 0.0) {
+                val query = "timestamp=$serverTs&recvWindow=20000"
+                val sig = hmacSha256Hex(apiSecret, query)
+                val walletReq = Request.Builder()
+                    .url("https://api.binance.com/sapi/v1/asset/wallet/balance?$query&signature=$sig")
+                    .header("X-MBX-APIKEY", apiKey)
+                    .build()
+
+                val unifiedUsd = runCatching {
+                    client.newCall(walletReq).execute().use { res ->
+                        if (!res.isSuccessful) error("HTTP ${res.code}")
+                        val arr = JSONArray(res.body?.string() ?: "[]")
+                        var totalBtc = 0.0
+                        for (i in 0 until arr.length()) {
+                            val obj = arr.getJSONObject(i)
+                            if (obj.optBoolean("activate", true)) {
+                                totalBtc += obj.optString("balance", "0").toDoubleOrNull() ?: 0.0
+                            }
+                        }
+                        totalBtc * btcUsd
+                    }
+                }.getOrNull()
+
+                if (unifiedUsd != null) {
+                    return@runCatching unifiedUsd
+                }
             }
 
-            // 1. Spot account
-            val ts = System.currentTimeMillis()
-            val query = "timestamp=$ts&recvWindow=5000"
-            val sig = hmacSha256Hex(apiSecret, query)
+            // 2. Fallback to Spot /api/v3/account
+            val stableCoins = setOf("USDT", "USDC", "BUSD", "FDUSD", "TUSD", "DAI")
+            val ts2 = getBinanceServerTime()
+            val query2 = "timestamp=$ts2&recvWindow=20000"
+            val sig2 = hmacSha256Hex(apiSecret, query2)
             val accReq = Request.Builder()
-                .url("https://api.binance.com/api/v3/account?$query&signature=$sig")
+                .url("https://api.binance.com/api/v3/account?$query2&signature=$sig2")
                 .header("X-MBX-APIKEY", apiKey)
                 .build()
 
-            var totalUsd = 0.0
             client.newCall(accReq).execute().use { res ->
-                if (!res.isSuccessful) error("Binance API خطأ (${res.code})")
-                val json = JSONObject(res.body?.string() ?: error("استجابة فارغة"))
+                val bodyStr = res.body?.string() ?: ""
+                if (!res.isSuccessful) {
+                    val msg = runCatching { JSONObject(bodyStr).optString("msg") }.getOrDefault("")
+                    error("Binance خطأ (${res.code}): $msg")
+                }
+                val json = JSONObject(bodyStr)
                 val balances = json.getJSONArray("balances")
+                var totalUsd = 0.0
                 for (i in 0 until balances.length()) {
                     val b = balances.getJSONObject(i)
                     val asset = b.getString("asset")
                     val qty = (b.getString("free").toDoubleOrNull() ?: 0.0) +
                         (b.getString("locked").toDoubleOrNull() ?: 0.0)
-                    totalUsd += toUsd(asset, qty)
+                    if (qty <= 0.0) continue
+                    totalUsd += if (asset in stableCoins) qty else qty * (priceMap["${asset}USDT"] ?: 0.0)
                 }
+                totalUsd
             }
-
-            // 2. Funding wallet (P2P), optional best-effort
-            runCatching {
-                val ts2 = System.currentTimeMillis()
-                val q2 = "timestamp=$ts2&recvWindow=5000"
-                val sig2 = hmacSha256Hex(apiSecret, q2)
-                val fundReq = Request.Builder()
-                    .url("https://api.binance.com/sapi/v1/asset/get-funding-asset?$q2&signature=$sig2")
-                    .header("X-MBX-APIKEY", apiKey)
-                    .post(emptyBody)
-                    .build()
-                client.newCall(fundReq).execute().use { res ->
-                    if (res.isSuccessful) {
-                        val arr = JSONArray(res.body?.string() ?: "[]")
-                        for (i in 0 until arr.length()) {
-                            val item = arr.getJSONObject(i)
-                            val asset = item.getString("asset")
-                            val qty = (item.optString("free", "0").toDoubleOrNull() ?: 0.0) +
-                                (item.optString("locked", "0").toDoubleOrNull() ?: 0.0) +
-                                (item.optString("freeze", "0").toDoubleOrNull() ?: 0.0)
-                            totalUsd += toUsd(asset, qty)
-                        }
-                    }
-                }
-            }
-
-            totalUsd
         }
     }
 
     suspend fun fetchBybitUsd(apiKey: String, apiSecret: String): Result<Double> = withContext(Dispatchers.IO) {
         runCatching {
+            val priceMap = mutableMapOf<String, Double>()
+            runCatching {
+                val tReq = Request.Builder().url("https://api.bybit.com/v5/market/tickers?category=spot").build()
+                client.newCall(tReq).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val list = JSONObject(res.body?.string() ?: "{}")
+                            .optJSONObject("result")?.optJSONArray("list") ?: JSONArray()
+                        for (i in 0 until list.length()) {
+                            val o = list.getJSONObject(i)
+                            priceMap[o.optString("symbol")] = o.optString("lastPrice").toDoubleOrNull() ?: 0.0
+                        }
+                    }
+                }
+            }
+
             var totalUsd = 0.0
+            var anySuccess = false
+            var lastError = ""
+            val serverTs = getBybitServerTimeMs()
+            val recvWindow = "20000"
 
             // 1. Unified Trading Account
             runCatching {
-                val ts = System.currentTimeMillis().toString()
-                val recvWindow = "5000"
+                val ts = serverTs.toString()
                 val query = "accountType=UNIFIED"
                 val sig = hmacSha256Hex(apiSecret, "$ts$apiKey$recvWindow$query")
                 val req = Request.Builder()
@@ -122,20 +166,21 @@ object CryptoSyncService {
                     .header("X-BAPI-RECV-WINDOW", recvWindow)
                     .build()
                 client.newCall(req).execute().use { res ->
+                    val bodyStr = res.body?.string() ?: "{}"
                     if (!res.isSuccessful) error("Bybit HTTP ${res.code}")
-                    val json = JSONObject(res.body?.string() ?: "{}")
+                    val json = JSONObject(bodyStr)
                     if (json.optInt("retCode", -1) != 0) error(json.optString("retMsg"))
+                    anySuccess = true
                     val list = json.getJSONObject("result").getJSONArray("list")
                     if (list.length() > 0) {
                         totalUsd += list.getJSONObject(0).optString("totalEquity", "0").toDoubleOrNull() ?: 0.0
                     }
                 }
-            }.onFailure { throw it }
+            }.onFailure { lastError = it.message ?: "UNIFIED error" }
 
-            // 2. Funding Account (P2P / Main Funding)
+            // 2. Funding Account (all coins)
             runCatching {
-                val ts = System.currentTimeMillis().toString()
-                val recvWindow = "5000"
+                val ts = getBybitServerTimeMs().toString()
                 val query = "accountType=FUND"
                 val sig = hmacSha256Hex(apiSecret, "$ts$apiKey$recvWindow$query")
                 val req = Request.Builder()
@@ -146,22 +191,24 @@ object CryptoSyncService {
                     .header("X-BAPI-RECV-WINDOW", recvWindow)
                     .build()
                 client.newCall(req).execute().use { res ->
-                    if (res.isSuccessful) {
-                        val json = JSONObject(res.body?.string() ?: "{}")
-                        if (json.optInt("retCode", -1) == 0) {
-                            val coins = json.getJSONObject("result").optJSONArray("balance") ?: JSONArray()
-                            val stable = setOf("USDT", "USDC", "DAI")
-                            for (i in 0 until coins.length()) {
-                                val c = coins.getJSONObject(i)
-                                val coin = c.optString("coin", "")
-                                val bal = c.optString("walletBalance", "0").toDoubleOrNull() ?: 0.0
-                                if (coin in stable && bal > 0) totalUsd += bal
-                            }
-                        }
+                    val bodyStr = res.body?.string() ?: "{}"
+                    if (!res.isSuccessful) error("Bybit FUND HTTP ${res.code}")
+                    val json = JSONObject(bodyStr)
+                    if (json.optInt("retCode", -1) != 0) error(json.optString("retMsg"))
+                    anySuccess = true
+                    val stable = setOf("USDT", "USDC", "DAI", "USDE")
+                    val coins = json.getJSONObject("result").optJSONArray("balance") ?: JSONArray()
+                    for (i in 0 until coins.length()) {
+                        val c = coins.getJSONObject(i)
+                        val coin = c.optString("coin", "")
+                        val bal = c.optString("walletBalance", "0").toDoubleOrNull() ?: 0.0
+                        if (bal <= 0.0) continue
+                        totalUsd += if (coin in stable) bal else bal * (priceMap["${coin}USDT"] ?: 0.0)
                     }
                 }
-            }
+            }.onFailure { if (lastError.isBlank()) lastError = it.message ?: "FUND error" }
 
+            if (!anySuccess) error("Bybit خطأ: $lastError")
             totalUsd
         }
     }

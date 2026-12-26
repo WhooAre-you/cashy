@@ -288,6 +288,7 @@ fun TransactionCard(
 fun WalletsScreen(
     wallets: List<WalletEntity>,
     usdRate: Double,
+    syncStatus: String,
     onAddWallet: () -> Unit,
     onEditWallet: (WalletEntity) -> Unit,
     onReconcileWallet: (WalletEntity) -> Unit
@@ -309,6 +310,13 @@ fun WalletsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        if (syncStatus.isNotBlank()) {
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+                    Text(syncStatus, modifier = Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),

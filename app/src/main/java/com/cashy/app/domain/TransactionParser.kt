@@ -80,7 +80,7 @@ object TransactionParser {
         val isIn = inKeywords.any { lower.contains(it) }
         val isOut = outKeywords.any { lower.contains(it) }
 
-        if (amount == null || (!hasFinSender && !isIn && !isOut)) {
+        if (amount == null || !hasFinSender || (!isIn && !isOut && !lower.contains("رصيد"))) {
             return ParsedMessage(isFinancial = false)
         }
 
