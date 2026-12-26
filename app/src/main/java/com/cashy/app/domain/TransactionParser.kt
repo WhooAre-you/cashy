@@ -27,20 +27,21 @@ object TransactionParser {
     )
 
     private val ignoreKeywords = listOf(
-        "otp", "كود", "رمز التحقق", "رمز التأكيد", "سري", "الرقم السري",
-        "password", "verification", "باقة", "عرض", "اشترك", "ميجابايت",
-        "ضريبة دمغة", "شحن خطك", "هدية الشحنة", "كوينز", "تويست", "twist",
+        "otp", "كود", "رمز التحقق", "رمز التاكيد", "سري", "الرقم السري",
+        "password", "verification", "باقه", "عرض", "اشترك", "ميجابايت",
+        "ضريبه دمغه", "شحن خطك", "هديه الشحنه", "كوينز", "تويست", "twist",
         "دقائق", "وحدات", "فليكسات"
     )
 
     private val inKeywords = listOf(
-        "استلام", "استلمت", "إضافة", "تم اضافة", "تم إضافة", "إيداع", "ايداع",
-        "وارد", "حصلت", "received", "credited", "added", "deposit", "incoming"
+        "استلام", "استلمت", "استقبال", "اضافه", "تم اضافه", "ايداع",
+        "وارد", "حصلت", "الي حسابكم", "received", "credited", "added", "deposit", "incoming"
     )
 
     private val outKeywords = listOf(
-        "خصم", "تم خصم", "سحب", "تحويل مبلغ", "تم تحويل", "دفع", "شراء",
-        "صادر", "debited", "spent", "sent", "paid", "withdrawn", "purchase", "charged"
+        "خصم", "تم خصم", "سحب", "تحويل مبلغ", "تم تحويل", "تنفيذ تحويل",
+        "من حسابكم", "دفع", "شراء", "صادر",
+        "debited", "spent", "sent", "paid", "withdrawn", "purchase", "charged"
     )
 
     fun normalizeDigits(input: String): String {
@@ -53,6 +54,15 @@ object TransactionParser {
             }
         }
         return sb.toString()
+    }
+
+    private fun normalizeArabicForMatch(input: String): String {
+        return input.lowercase()
+            .replace('أ', 'ا')
+            .replace('إ', 'ا')
+            .replace('آ', 'ا')
+            .replace('ى', 'ي')
+            .replace('ة', 'ه')
     }
 
     fun isKnownFinancialSender(sender: String): Boolean {
@@ -69,52 +79,54 @@ object TransactionParser {
 
     fun parse(sender: String, rawBody: String): ParsedMessage {
         val text = normalizeDigits(rawBody)
-        val lower = text.lowercase()
+        val norm = normalizeArabicForMatch(text)
 
-        if (ignoreKeywords.any { lower.contains(it) }) {
+        if (ignoreKeywords.any { norm.contains(it) }) {
             return ParsedMessage(isFinancial = false)
         }
 
         val amountRegex = Regex("""(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ج\.?م|جم|جنيه|ج\b|egp|usd|\$)""", RegexOption.IGNORE_CASE)
-        val fallbackAmountRegex = Regex("""(?:مبلغ|بقيمة|amount|egp)\s*[:\-]?\s*(\d[\d,]*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
+        val fallbackAmountRegex = Regex("""(?:مبلغ|بمبلغ|بقيمة|amount|egp)\s*[:\-]?\s*(\d[\d,]*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
 
         val amountStr = amountRegex.find(text)?.groupValues?.get(1)
             ?: fallbackAmountRegex.find(text)?.groupValues?.get(1)
         val amount = amountStr?.replace(",", "")?.toDoubleOrNull()
 
         val hasFinSender = isKnownFinancialSender(sender)
-        val isIn = inKeywords.any { lower.contains(it) }
-        val isOut = outKeywords.any { lower.contains(it) }
+        val isIn = inKeywords.any { norm.contains(it) }
+        val isOut = outKeywords.any { norm.contains(it) }
 
-        if (amount == null || !hasFinSender || (!isIn && !isOut && !lower.contains("رصيد"))) {
+        if (amount == null || !hasFinSender || (!isIn && !isOut && !norm.contains("رصيد"))) {
             return ParsedMessage(isFinancial = false)
         }
 
         val direction = when {
             isIn && !isOut -> SmsDirection.IN
             isOut && !isIn -> SmsDirection.OUT
-            lower.contains("من رقم") || lower.contains("from ") -> SmsDirection.IN
-            lower.contains("إلى ") || lower.contains("الي ") || lower.contains("to ") || lower.contains("لدى ") -> SmsDirection.OUT
+            norm.contains("من رقم") || norm.contains("from ") || norm.contains("الي حسابكم") -> SmsDirection.IN
+            norm.contains("من حسابكم") || norm.contains("الي ") || norm.contains("to ") || norm.contains("لدي ") -> SmsDirection.OUT
             else -> SmsDirection.UNKNOWN
         }
 
         val balanceRegex = Regex("""(?:رصيدك الحالي|الرصيد المتاح|المتاح الآن|الرصيد|balance(?:\s+is)?)\s*[:\-]?\s*(\d[\d,]*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
         val parsedBalance = balanceRegex.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
 
-        val last4Regex = Regex("""(?:بطاقة|بطاقتك|كارت|card|\*{2,4}|xx)\s*(\d{4})\b""", RegexOption.IGNORE_CASE)
+        val last4Regex = Regex("""(?:بطاقة|بطاقتك|كارت|حسابكم|حساب|card|\*{2,4}|xx)\s*(\d{4})\b""", RegexOption.IGNORE_CASE)
         val last4 = last4Regex.find(text)?.groupValues?.get(1) ?: ""
 
         val phoneRegex = Regex("""(?:من رقم|إلى رقم|الي رقم|إلى|الي|from|to)\s*(01\d{9})""", RegexOption.IGNORE_CASE)
-        val merchantRegex = Regex("""(?:لدى|من|at|from)\s+([A-Za-z\u0600-\u06FF0-9@._\- ]{3,28})""")
+        val bdcSenderRegex = Regex("""\bمن\s+([A-Za-z\u0600-\u06FF0-9@._\- ]{3,35}?)(?=\s+(?:في|يوم|رقم)\b|$)""")
+        val merchantRegex = Regex("""(?:لدى|at)\s+([A-Za-z\u0600-\u06FF0-9@._\- ]{3,28})""")
         val counterparty = phoneRegex.find(text)?.groupValues?.get(1)
+            ?: bdcSenderRegex.find(text)?.groupValues?.get(1)?.trim()
             ?: merchantRegex.find(text)?.groupValues?.get(1)?.trim()
             ?: ""
 
-        val refRegex = Regex("""(?:رقم العملية|رقم المرجع|مرجع|ref(?:erence)?)\s*[:#\-]?\s*([A-Za-z0-9\-]{5,20})""", RegexOption.IGNORE_CASE)
+        val refRegex = Regex("""(?:رقم المعاملة|رقم العملية|رقم المرجع|مرجع|ref(?:erence)?)\s*[:#\-]?\s*([A-Za-z0-9\-]{5,20})""", RegexOption.IGNORE_CASE)
         val refId = refRegex.find(text)?.groupValues?.get(1) ?: ""
 
-        val atmKeywords = listOf("سحب نقدي", "صراف", "ماكينة", "atm", "cash withdrawal")
-        val isAtm = atmKeywords.any { lower.contains(it) }
+        val atmKeywords = listOf("سحب نقدي", "صراف", "ماكينه", "atm", "cash withdrawal")
+        val isAtm = atmKeywords.any { norm.contains(it) }
 
         return ParsedMessage(
             isFinancial = true,
