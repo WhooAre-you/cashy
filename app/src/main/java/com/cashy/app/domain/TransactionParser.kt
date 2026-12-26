@@ -17,14 +17,19 @@ data class ParsedMessage(
 object TransactionParser {
 
     private val knownSenders = listOf(
-        "vf-cash", "vfcash", "vodafone", "etisalat", "orange", "wepay",
-        "banquemisr", "bm", "nbe", "alahly", "telda", "fawry", "instapay",
+        "vf-cash", "vfcash", "vodafonecash", "vodafone cash",
+        "etisalatcash", "etisalat cash", "etisalat-cash",
+        "orangecash", "orange cash", "orange-cash",
+        "wepay", "we-pay", "we pay",
+        "banquemisr", "nbe", "alahly", "telda", "fawry", "instapay",
         "cib", "qnb", "alexbank", "hsbc", "aaib"
     )
 
     private val ignoreKeywords = listOf(
         "otp", "كود", "رمز التحقق", "رمز التأكيد", "سري", "الرقم السري",
-        "password", "verification", "باقة", "عرض", "اشترك", "ميجابايت"
+        "password", "verification", "باقة", "عرض", "اشترك", "ميجابايت",
+        "ضريبة دمغة", "شحن خطك", "هدية الشحنة", "كوينز", "تويست", "twist",
+        "دقائق", "وحدات", "فليكسات"
     )
 
     private val inKeywords = listOf(
