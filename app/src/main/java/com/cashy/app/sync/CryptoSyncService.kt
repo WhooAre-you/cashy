@@ -99,7 +99,7 @@ object CryptoSyncService {
             }
 
             // 2. Fallback to Spot /api/v3/account
-            val stableCoins = setOf("USDT", "USDC", "BUSD", "FDUSD", "TUSD", "DAI")
+            val stableCoins = setOf("USD", "USDT", "USDC", "BUSD", "FDUSD", "TUSD", "DAI", "USDD", "PYUSD")
             val ts2 = getBinanceServerTime()
             val query2 = "timestamp=$ts2&recvWindow=20000"
             val sig2 = hmacSha256Hex(apiSecret, query2)
@@ -173,12 +173,23 @@ object CryptoSyncService {
                     anySuccess = true
                     val list = json.getJSONObject("result").getJSONArray("list")
                     if (list.length() > 0) {
-                        totalUsd += list.getJSONObject(0).optString("totalEquity", "0").toDoubleOrNull() ?: 0.0
+                        val acc = list.getJSONObject(0)
+                        val eq = acc.optString("totalEquity", "0").toDoubleOrNull() ?: 0.0
+                        if (eq > 0.0) {
+                            totalUsd += eq
+                        } else {
+                            val coins = acc.optJSONArray("coin") ?: JSONArray()
+                            for (i in 0 until coins.length()) {
+                                totalUsd += coins.getJSONObject(i).optString("usdValue", "0").toDoubleOrNull() ?: 0.0
+                            }
+                        }
                     }
                 }
             }.onFailure { lastError = it.message ?: "UNIFIED error" }
 
-            // 2. Funding Account (all coins)
+            val stable = setOf("USD", "USDT", "USDC", "DAI", "USDE", "USDD", "PYUSD", "TUSD")
+
+            // 2. Funding Account (all coins + USD)
             runCatching {
                 val ts = getBybitServerTimeMs().toString()
                 val query = "accountType=FUND"
@@ -196,7 +207,6 @@ object CryptoSyncService {
                     val json = JSONObject(bodyStr)
                     if (json.optInt("retCode", -1) != 0) error(json.optString("retMsg"))
                     anySuccess = true
-                    val stable = setOf("USDT", "USDC", "DAI", "USDE")
                     val coins = json.getJSONObject("result").optJSONArray("balance") ?: JSONArray()
                     for (i in 0 until coins.length()) {
                         val c = coins.getJSONObject(i)
@@ -207,6 +217,35 @@ object CryptoSyncService {
                     }
                 }
             }.onFailure { if (lastError.isBlank()) lastError = it.message ?: "FUND error" }
+
+            // 3. Bybit Earn (FlexibleSaving)
+            runCatching {
+                val ts = getBybitServerTimeMs().toString()
+                val query = "category=FlexibleSaving"
+                val sig = hmacSha256Hex(apiSecret, "$ts$apiKey$recvWindow$query")
+                val req = Request.Builder()
+                    .url("https://api.bybit.com/v5/earn/position?$query")
+                    .header("X-BAPI-API-KEY", apiKey)
+                    .header("X-BAPI-SIGN", sig)
+                    .header("X-BAPI-TIMESTAMP", ts)
+                    .header("X-BAPI-RECV-WINDOW", recvWindow)
+                    .build()
+                client.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val json = JSONObject(res.body?.string() ?: "{}")
+                        if (json.optInt("retCode", -1) == 0) {
+                            val list = json.getJSONObject("result").optJSONArray("list") ?: JSONArray()
+                            for (i in 0 until list.length()) {
+                                val item = list.getJSONObject(i)
+                                val coin = item.optString("coin", "")
+                                val amt = item.optString("amount", "0").toDoubleOrNull() ?: 0.0
+                                if (amt <= 0.0) continue
+                                totalUsd += if (coin in stable) amt else amt * (priceMap["${coin}USDT"] ?: 0.0)
+                            }
+                        }
+                    }
+                }
+            }
 
             if (!anySuccess) error("Bybit خطأ: $lastError")
             totalUsd
