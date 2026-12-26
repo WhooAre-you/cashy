@@ -167,6 +167,53 @@ fun DashboardScreen(
         }
 
         item {
+            val rate = settings.usdToEgpRate
+            fun sumType(t: WalletType): Double = wallets.filter { it.type == t }.sumOf {
+                if (it.currency == "USD") it.balance * rate else it.balance
+            }
+            val bankTotal = sumType(WalletType.BANK_CARD)
+            val cryptoTotal = sumType(WalletType.CRYPTO_API)
+            val telecomTotal = sumType(WalletType.TELECOM_WALLET)
+            val cashTotal = sumType(WalletType.CASH)
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("توزيع الفلوس حسب النوع", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("🏦 بنوك وكروت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(4.dp))
+                            Text("${formatMoney(bankTotal)} ج", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Card(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("🪙 كريبتو (API)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(4.dp))
+                            Text("${formatMoney(cryptoTotal)} ج", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("📱 محافظ الخطوط", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(4.dp))
+                            Text("${formatMoney(telecomTotal)} ج", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Card(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text("💵 كاش في اليد", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(4.dp))
+                            Text("${formatMoney(cashTotal)} ج", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

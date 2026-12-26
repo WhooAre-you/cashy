@@ -12,7 +12,7 @@ import com.cashy.app.data.model.WalletEntity
 
 @Database(
     entities = [WalletEntity::class, TransactionEntity::class, SmsArchiveEntity::class],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class CashyDatabase : RoomDatabase() {
@@ -60,16 +60,20 @@ abstract class CashyDatabase : RoomDatabase() {
 
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DELETE FROM sms_archive WHERE status = 'IGNORED' AND LOWER(sender) IN ('orange', 'etisalat', 'etisalat eg', 'my etisalat', 'vodafone')")
+            }
+        }
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
                     DELETE FROM sms_archive
-                    WHERE status = 'IGNORED'
-                      AND (
-                        LOWER(sender) IN ('orange', 'etisalat', 'etisalat eg', 'my etisalat', 'vodafone')
-                        OR rawText LIKE '%ضريبة دمغة%'
-                        OR rawText LIKE '%شحن خطك%'
-                        OR rawText LIKE '%تويست%'
-                      )
+                    WHERE LOWER(sender) IN ('orange', 'etisalat', 'etisalat eg', 'my etisalat', 'vodafone', 'we')
+                       OR rawText LIKE '%ضريبة دمغة%'
+                       OR rawText LIKE '%شحن خطك%'
+                       OR rawText LIKE '%تويست%'
+                       OR rawText LIKE '%كوينز%'
                     """.trimIndent()
                 )
             }
@@ -82,7 +86,7 @@ abstract class CashyDatabase : RoomDatabase() {
                     CashyDatabase::class.java,
                     "cashy.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }

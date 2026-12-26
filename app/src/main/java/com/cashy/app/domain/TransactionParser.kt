@@ -21,7 +21,8 @@ object TransactionParser {
         "etisalatcash", "etisalat cash", "etisalat-cash",
         "orangecash", "orange cash", "orange-cash",
         "wepay", "we-pay", "we pay",
-        "banquemisr", "nbe", "alahly", "telda", "fawry", "instapay",
+        "banquemisr", "banque misr", "bm-alerts", "nbe", "alahly",
+        "telda", "fawry", "fawrypay", "instapay",
         "cib", "qnb", "alexbank", "hsbc", "aaib"
     )
 
@@ -39,7 +40,7 @@ object TransactionParser {
 
     private val outKeywords = listOf(
         "خصم", "تم خصم", "سحب", "تحويل مبلغ", "تم تحويل", "دفع", "شراء",
-        "صادر", "debited", "spent", "sent", "paid", "withdrawn", "purchase"
+        "صادر", "debited", "spent", "sent", "paid", "withdrawn", "purchase", "charged"
     )
 
     fun normalizeDigits(input: String): String {
@@ -74,7 +75,7 @@ object TransactionParser {
             return ParsedMessage(isFinancial = false)
         }
 
-        val amountRegex = Regex("""(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ج\.?م|جم|جنيه|egp|usd|\$)""", RegexOption.IGNORE_CASE)
+        val amountRegex = Regex("""(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ج\.?م|جم|جنيه|ج\b|egp|usd|\$)""", RegexOption.IGNORE_CASE)
         val fallbackAmountRegex = Regex("""(?:مبلغ|بقيمة|amount|egp)\s*[:\-]?\s*(\d[\d,]*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
 
         val amountStr = amountRegex.find(text)?.groupValues?.get(1)
