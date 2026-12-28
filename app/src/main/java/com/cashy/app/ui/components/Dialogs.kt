@@ -13,11 +13,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.cashy.app.data.model.*
 import com.cashy.app.domain.SimInfoItem
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlin.math.abs
 
 fun formatMoney(value: Double): String {
-    return String.format(Locale.US, "%,.0f", value)
+    val df = DecimalFormat("#,##0.##", DecimalFormatSymbols(Locale.US))
+    return df.format(value)
 }
 
 private data class WalletPreset(
@@ -59,6 +62,7 @@ private val cashPresets = listOf(
 @Composable
 fun AddEditWalletDialog(
     existing: WalletEntity? = null,
+    defaultAccountMode: AccountMode = AccountMode.PERSONAL,
     activeSims: List<SimInfoItem>,
     onRequestPhonePermission: () -> Unit,
     onDismiss: () -> Unit,
@@ -67,7 +71,7 @@ fun AddEditWalletDialog(
 ) {
     var name by remember { mutableStateOf(existing?.name ?: "") }
     var type by remember { mutableStateOf(existing?.type ?: WalletType.TELECOM_WALLET) }
-    var mode by remember { mutableStateOf(existing?.accountMode ?: AccountMode.PERSONAL) }
+    var mode by remember { mutableStateOf(existing?.accountMode ?: defaultAccountMode) }
     var balanceText by remember { mutableStateOf(existing?.balance?.toString() ?: "0") }
     var phone by remember { mutableStateOf(existing?.phoneNumber ?: "") }
     var last4 by remember { mutableStateOf(existing?.last4Digits ?: "") }
@@ -618,6 +622,85 @@ fun ReconcileDialog(
                     if (actualVal != null) onConfirm(actualVal, selectedReason)
                 }
             ) { Text("تحديث الرصيد") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("إلغاء") }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AddPersonalExpenseDialog(
+    wallets: List<WalletEntity>,
+    onDismiss: () -> Unit,
+    onSave: (amount: Double, category: String, note: String, deductWalletId: Long?) -> Unit
+) {
+    val categories = listOf("أكل وشرب", "مواصلات", "فواتير", "مشتريات", "قهوة/خروجة", "أخرى")
+    var amountText by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(categories.first()) }
+    var note by remember { mutableStateOf("") }
+    var deductWalletId by remember { mutableStateOf<Long?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تسجيل مصروف يومي") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("المبلغ (ج.م)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("الفئة:", style = MaterialTheme.typography.labelMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    categories.forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("تفاصيل (اختياري)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                val cashOrEgp = wallets.filter { it.currency == "EGP" }
+                if (cashOrEgp.isNotEmpty()) {
+                    Text("خصم من محفظة؟ (اختياري):", style = MaterialTheme.typography.labelSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = deductWalletId == null, onClick = { deductWalletId = null })
+                        Text("مصروف مستقل (بدون خصم)", style = MaterialTheme.typography.bodySmall)
+                    }
+                    cashOrEgp.forEach { w ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = deductWalletId == w.id, onClick = { deductWalletId = w.id })
+                            Text("${w.name} (${formatMoney(w.balance)} ج)", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val amt = amountText.toDoubleOrNull() ?: 0.0
+                    if (amt > 0) onSave(amt, category, note.trim(), deductWalletId)
+                }
+            ) { Text("حفظ") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("إلغاء") }

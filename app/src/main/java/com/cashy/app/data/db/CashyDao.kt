@@ -6,6 +6,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.cashy.app.data.model.PersonalExpenseEntity
 import com.cashy.app.data.model.SmsArchiveEntity
 import com.cashy.app.data.model.TransactionEntity
 import com.cashy.app.data.model.WalletEntity
@@ -63,4 +64,13 @@ interface CashyDao {
 
     @Update
     suspend fun updateSmsArchive(sms: SmsArchiveEntity)
+
+    @Query("SELECT * FROM personal_expenses ORDER BY timestamp DESC")
+    fun observePersonalExpenses(): Flow<List<PersonalExpenseEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPersonalExpense(expense: PersonalExpenseEntity): Long
+
+    @Delete
+    suspend fun deletePersonalExpense(expense: PersonalExpenseEntity)
 }

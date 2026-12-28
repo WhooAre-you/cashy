@@ -6,12 +6,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.ListAlt
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.*
@@ -20,8 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.cashy.app.data.model.AccountMode
 import com.cashy.app.data.model.TransactionEntity
 import com.cashy.app.data.model.WalletEntity
 import com.cashy.app.domain.SimHelper
@@ -49,8 +54,10 @@ class MainActivity : ComponentActivity() {
 fun CashyRoot(vm: CashyViewModel = viewModel()) {
     val context = LocalContext.current
     val wallets by vm.wallets.collectAsStateWithLifecycle()
+    val allWallets by vm.allWallets.collectAsStateWithLifecycle()
     val transactions by vm.transactions.collectAsStateWithLifecycle()
     val smsArchive by vm.smsArchive.collectAsStateWithLifecycle()
+    val personalExpenses by vm.personalExpenses.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val summary by vm.summary.collectAsStateWithLifecycle()
     val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
@@ -60,6 +67,7 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
     var editingWallet by remember { mutableStateOf<WalletEntity?>(null) }
     var reconcilingWallet by remember { mutableStateOf<WalletEntity?>(null) }
     var showAddTx by remember { mutableStateOf(false) }
+    var showAddExpense by remember { mutableStateOf(false) }
     var settlingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var activeSims by remember { mutableStateOf<List<SimInfoItem>>(SimHelper.getActiveSims(context)) }
@@ -80,7 +88,23 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("Cashy") })
+            TopAppBar(
+                title = { Text("Cashy") },
+                actions = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(end = 8.dp)) {
+                        FilterChip(
+                            selected = settings.activeProfile == AccountMode.PERSONAL,
+                            onClick = { vm.setActiveProfile(AccountMode.PERSONAL) },
+                            label = { Text("شخصي", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = settings.activeProfile == AccountMode.BUSINESS,
+                            onClick = { vm.setActiveProfile(AccountMode.BUSINESS) },
+                            label = { Text("تجاري", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+            )
         },
         bottomBar = {
             NavigationBar {
@@ -96,12 +120,21 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
                     icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null) },
                     label = { Text("المحافظ") }
                 )
-                NavigationBarItem(
-                    selected = currentTab == 2,
-                    onClick = { currentTab = 2 },
-                    icon = { Icon(Icons.Default.ListAlt, contentDescription = null) },
-                    label = { Text("التجاري") }
-                )
+                if (settings.activeProfile == AccountMode.PERSONAL) {
+                    NavigationBarItem(
+                        selected = currentTab == 2,
+                        onClick = { currentTab = 2 },
+                        icon = { Icon(Icons.Default.ReceiptLong, contentDescription = null) },
+                        label = { Text("المصروفات") }
+                    )
+                } else {
+                    NavigationBarItem(
+                        selected = currentTab == 2,
+                        onClick = { currentTab = 2 },
+                        icon = { Icon(Icons.Default.ListAlt, contentDescription = null) },
+                        label = { Text("التجاري") }
+                    )
+                }
                 NavigationBarItem(
                     selected = currentTab == 3,
                     onClick = { currentTab = 3 },
@@ -129,12 +162,14 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
                     onUpdateUsdRate = vm::updateUsdRate,
                     onAddTransaction = { showAddTx = true },
                     onSettleClick = { settlingTx = it },
+                    onToggleBusinessCircle = vm::toggleBusinessCircle,
                     onEditTxClick = { editingTx = it }
                 )
                 1 -> WalletsScreen(
                     wallets = wallets,
                     usdRate = settings.usdToEgpRate,
                     syncStatus = syncStatus,
+                    activeProfile = settings.activeProfile,
                     onAddWallet = {
                         activeSims = SimHelper.getActiveSims(context)
                         showAddWallet = true
@@ -145,15 +180,24 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
                     },
                     onReconcileWallet = { reconcilingWallet = it }
                 )
-                2 -> BusinessAndLogsScreen(
-                    wallets = wallets,
-                    transactions = transactions,
-                    onSettleClick = { settlingTx = it },
-                    onEditTxClick = { editingTx = it }
-                )
+                2 -> if (settings.activeProfile == AccountMode.PERSONAL) {
+                    ExpensesScreen(
+                        expenses = personalExpenses,
+                        onAddExpense = { showAddExpense = true },
+                        onDeleteExpense = vm::deletePersonalExpense
+                    )
+                } else {
+                    BusinessAndLogsScreen(
+                        wallets = wallets,
+                        transactions = transactions,
+                        onToggleBusinessCircle = vm::toggleBusinessCircle,
+                        onSettleClick = { settlingTx = it },
+                        onEditTxClick = { editingTx = it }
+                    )
+                }
                 3 -> SmsArchiveScreen(
                     smsList = smsArchive,
-                    wallets = wallets,
+                    wallets = allWallets,
                     hasCloudSync = settings.cloudSyncUrl.isNotBlank(),
                     syncStatus = syncStatus,
                     onScanInbox = vm::scanHistoricalSms,
@@ -179,6 +223,7 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
     if (showAddWallet || editingWallet != null) {
         AddEditWalletDialog(
             existing = editingWallet,
+            defaultAccountMode = settings.activeProfile,
             activeSims = activeSims,
             onRequestPhonePermission = { phonePermLauncher.launch(Manifest.permission.READ_PHONE_STATE) },
             onDismiss = {
@@ -209,6 +254,17 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
         )
     }
 
+    if (showAddExpense) {
+        AddPersonalExpenseDialog(
+            wallets = wallets,
+            onDismiss = { showAddExpense = false },
+            onSave = { amt, cat, note, deductId ->
+                vm.addPersonalExpense(amt, cat, note, deductId)
+                showAddExpense = false
+            }
+        )
+    }
+
     settlingTx?.let { tx ->
         SettleChoiceDialog(
             tx = tx,
@@ -224,7 +280,7 @@ fun CashyRoot(vm: CashyViewModel = viewModel()) {
     editingTx?.let { tx ->
         EditTransactionDialog(
             tx = tx,
-            wallets = wallets,
+            wallets = allWallets,
             suggestedFee = vm.calculateSuggestedFee(tx),
             onDismiss = { editingTx = null },
             onSave = { updated ->

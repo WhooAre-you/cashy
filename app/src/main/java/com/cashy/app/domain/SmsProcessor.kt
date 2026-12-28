@@ -25,6 +25,47 @@ object SmsProcessor {
         val wallets = dao.getAllWalletsOnce()
         val matchedWallet = matchWallet(wallets, sender, simSubscriptionId, parsed.last4Digits)
 
+        // 0) Balance Inquiry SMS (e.g. *9*13# Vodafone Cash): reconcile difference only, never subtract full balance
+        if (parsed.isBalanceInquiry) {
+            var linkedId: Long? = null
+            if (applyToBalance && matchedWallet != null && parsed.parsedBalance != null) {
+                val diff = parsed.parsedBalance - matchedWallet.balance
+                if (kotlin.math.abs(diff) >= 0.01) {
+                    dao.updateWallet(matchedWallet.copy(balance = parsed.parsedBalance, updatedAt = System.currentTimeMillis()))
+                    linkedId = dao.insertTransaction(
+                        TransactionEntity(
+                            walletId = matchedWallet.id,
+                            type = TransactionType.RECONCILE,
+                            amount = kotlin.math.abs(diff),
+                            note = if (diff < 0) "تسوية استعلام رصيد (ناقص)" else "تسوية استعلام رصيد (زيادة)",
+                            source = source,
+                            settlementStatus = SettlementStatus.NONE,
+                            timestamp = timestampMs
+                        )
+                    )
+                }
+            }
+            dao.insertSmsArchive(
+                SmsArchiveEntity(
+                    smsHash = hash,
+                    sender = sender,
+                    simSubscriptionId = simSubscriptionId,
+                    walletId = matchedWallet?.id,
+                    walletName = matchedWallet?.name ?: sender,
+                    rawText = rawText,
+                    parsedAmount = parsed.parsedBalance ?: parsed.amount,
+                    direction = SmsDirection.UNKNOWN,
+                    counterparty = "استعلام رصيد",
+                    referenceId = parsed.referenceId,
+                    parsedBalance = parsed.parsedBalance,
+                    status = if (applyToBalance && matchedWallet != null) SmsProcessStatus.APPLIED else SmsProcessStatus.IGNORED,
+                    linkedTransactionId = linkedId,
+                    timestamp = timestampMs
+                )
+            )
+            return
+        }
+
         // 1) If Bank SMS arrives, check FIFO queue for an InstaPay notification awaiting bank confirmation
         val isBankSms = source == TransactionSource.SMS && matchedWallet?.type == WalletType.BANK_CARD
         if (isBankSms && applyToBalance) {

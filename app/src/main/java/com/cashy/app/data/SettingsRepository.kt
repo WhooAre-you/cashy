@@ -1,6 +1,7 @@
 package com.cashy.app.data
 
 import android.content.Context
+import com.cashy.app.data.model.AccountMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,7 +12,8 @@ data class AppSettings(
     val minFeeEgp: Double = 5.0,
     val forwarderMode: Boolean = false,
     val cloudSyncUrl: String = "",
-    val cloudSyncKey: String = "cashy_main"
+    val cloudSyncKey: String = "cashy_main",
+    val activeProfile: AccountMode = AccountMode.PERSONAL
 )
 
 class SettingsRepository(context: Context) {
@@ -21,14 +23,22 @@ class SettingsRepository(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun load(): AppSettings {
+        val profStr = prefs.getString("active_profile", AccountMode.PERSONAL.name)
+        val prof = runCatching { AccountMode.valueOf(profStr ?: AccountMode.PERSONAL.name) }.getOrDefault(AccountMode.PERSONAL)
         return AppSettings(
             usdToEgpRate = prefs.getFloat("usd_rate", 50.5f).toDouble(),
             defaultFeeRate = prefs.getFloat("default_fee_rate", 2.0f).toDouble(),
             minFeeEgp = prefs.getFloat("min_fee_egp", 5.0f).toDouble(),
             forwarderMode = prefs.getBoolean("forwarder_mode", false),
             cloudSyncUrl = prefs.getString("cloud_sync_url", "").orEmpty(),
-            cloudSyncKey = prefs.getString("cloud_sync_key", "cashy_main").orEmpty().ifBlank { "cashy_main" }
+            cloudSyncKey = prefs.getString("cloud_sync_key", "cashy_main").orEmpty().ifBlank { "cashy_main" },
+            activeProfile = prof
         )
+    }
+
+    fun setActiveProfile(mode: AccountMode) {
+        prefs.edit().putString("active_profile", mode.name).apply()
+        _settings.value = _settings.value.copy(activeProfile = mode)
     }
 
     fun updateUsdRate(rate: Double) {

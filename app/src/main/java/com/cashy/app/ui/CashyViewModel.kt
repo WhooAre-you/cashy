@@ -32,13 +32,25 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
 
     val settings: StateFlow<AppSettings> = settingsRepo.settings
 
-    val wallets: StateFlow<List<WalletEntity>> = dao.observeWallets()
+    val allWallets: StateFlow<List<WalletEntity>> = dao.observeWallets()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val transactions: StateFlow<List<TransactionEntity>> = dao.observeTransactions()
+    val allTransactions: StateFlow<List<TransactionEntity>> = dao.observeTransactions()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val wallets: StateFlow<List<WalletEntity>> = combine(allWallets, settings) { list, cfg ->
+        list.filter { it.accountMode == cfg.activeProfile }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val transactions: StateFlow<List<TransactionEntity>> = combine(allTransactions, wallets) { txs, wList ->
+        val ids = wList.map { it.id }.toSet()
+        txs.filter { it.walletId in ids || (it.toWalletId != null && it.toWalletId in ids) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val smsArchive: StateFlow<List<SmsArchiveEntity>> = dao.observeSmsArchive()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val personalExpenses: StateFlow<List<PersonalExpenseEntity>> = dao.observePersonalExpenses()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _syncStatus = MutableStateFlow("")
@@ -83,6 +95,7 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardSummary())
 
+    fun setActiveProfile(mode: AccountMode) = settingsRepo.setActiveProfile(mode)
     fun updateUsdRate(rate: Double) = settingsRepo.updateUsdRate(rate)
     fun updateFeeConfig(ratePercent: Double, minFee: Double) = settingsRepo.updateFeeConfig(ratePercent, minFee)
     fun setForwarderMode(enabled: Boolean) = settingsRepo.setForwarderMode(enabled)
@@ -147,6 +160,32 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun toggleBusinessCircle(tx: TransactionEntity) {
+        viewModelScope.launch {
+            if (tx.settlementStatus == SettlementStatus.SETTLED) {
+                dao.updateTransaction(
+                    tx.copy(
+                        settlementStatus = SettlementStatus.PENDING,
+                        withFee = false,
+                        feeAmount = 0.0
+                    )
+                )
+            } else {
+                val wallet = dao.getWalletById(tx.walletId)
+                val cfg = settings.value
+                val rate = wallet?.customFeeRate ?: cfg.defaultFeeRate
+                val fee = FeeCalculator.calculateNearest5Fee(tx.amount, rate, cfg.minFeeEgp)
+                dao.updateTransaction(
+                    tx.copy(
+                        settlementStatus = SettlementStatus.SETTLED,
+                        withFee = true,
+                        feeAmount = fee
+                    )
+                )
+            }
+        }
+    }
+
     fun settleTransaction(tx: TransactionEntity, withFee: Boolean) {
         viewModelScope.launch {
             val wallet = dao.getWalletById(tx.walletId)
@@ -164,7 +203,7 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun calculateSuggestedFee(tx: TransactionEntity): Double {
-        val wallet = wallets.value.find { it.id == tx.walletId }
+        val wallet = allWallets.value.find { it.id == tx.walletId }
         val cfg = settings.value
         val rate = wallet?.customFeeRate ?: cfg.defaultFeeRate
         return FeeCalculator.calculateNearest5Fee(tx.amount, rate, cfg.minFeeEgp)
@@ -205,6 +244,37 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun addPersonalExpense(amount: Double, category: String, note: String, deductWalletId: Long?) {
+        if (amount <= 0) return
+        viewModelScope.launch {
+            dao.insertPersonalExpense(
+                PersonalExpenseEntity(
+                    amount = amount,
+                    category = category,
+                    note = note.ifBlank { category },
+                    deductedWalletId = deductWalletId,
+                    timestamp = System.currentTimeMillis()
+                )
+            )
+            deductWalletId?.let { wId ->
+                dao.getWalletById(wId)?.let { w ->
+                    dao.updateWallet(w.copy(balance = w.balance - amount, updatedAt = System.currentTimeMillis()))
+                }
+            }
+        }
+    }
+
+    fun deletePersonalExpense(expense: PersonalExpenseEntity) {
+        viewModelScope.launch {
+            expense.deductedWalletId?.let { wId ->
+                dao.getWalletById(wId)?.let { w ->
+                    dao.updateWallet(w.copy(balance = w.balance + expense.amount, updatedAt = System.currentTimeMillis()))
+                }
+            }
+            dao.deletePersonalExpense(expense)
+        }
+    }
+
     fun scanHistoricalSms() {
         viewModelScope.launch {
             _syncStatus.value = "جاري سحب رسائل الـ SMS المالية..."
@@ -239,7 +309,7 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
                 msgs.add("الدولار: ${String.format("%.2f", rate)}ج")
             }
 
-            val cryptoWallets = wallets.value.filter { it.type == WalletType.CRYPTO_API && it.apiKey.isNotBlank() && it.apiSecret.isNotBlank() }
+            val cryptoWallets = allWallets.value.filter { it.type == WalletType.CRYPTO_API && it.apiKey.isNotBlank() && it.apiSecret.isNotBlank() }
             for (w in cryptoWallets) {
                 val idLower = "${w.senderId} ${w.name}".lowercase()
                 val res = if (idLower.contains("bybit")) {
@@ -256,10 +326,6 @@ class CashyViewModel(application: Application) : AndroidViewModel(application) {
             }
             _syncStatus.value = if (msgs.isEmpty()) "تم تحديث سعر الصرف" else msgs.joinToString(" • ")
         }
-    }
-
-    fun clearSyncStatus() {
-        _syncStatus.value = ""
     }
 
     private suspend fun applyBalanceDelta(tx: TransactionEntity, sign: Double) {

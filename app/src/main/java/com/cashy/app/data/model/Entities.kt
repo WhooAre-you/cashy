@@ -109,3 +109,13 @@ data class SmsArchiveEntity(
     val linkedTransactionId: Long? = null,
     val timestamp: Long = System.currentTimeMillis()
 )
+
+@Entity(tableName = "personal_expenses")
+data class PersonalExpenseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val amount: Double,
+    val category: String = "أخرى",
+    val note: String = "",
+    val deductedWalletId: Long? = null,
+    val timestamp: Long = System.currentTimeMillis()
+)

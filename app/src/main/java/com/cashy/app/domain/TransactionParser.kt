@@ -11,7 +11,8 @@ data class ParsedMessage(
     val last4Digits: String = "",
     val counterparty: String = "",
     val referenceId: String = "",
-    val isAtmWithdrawal: Boolean = false
+    val isAtmWithdrawal: Boolean = false,
+    val isBalanceInquiry: Boolean = false
 )
 
 object TransactionParser {
@@ -85,31 +86,38 @@ object TransactionParser {
             return ParsedMessage(isFinancial = false)
         }
 
-        val amountRegex = Regex("""(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ج\.?م|جم|جنيه|ج\b|egp|usd|\$)""", RegexOption.IGNORE_CASE)
-        val fallbackAmountRegex = Regex("""(?:مبلغ|بمبلغ|بقيمة|amount|egp)\s*[:\-]?\s*(\d[\d,]*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
+        val amountRegex = Regex("""(\d[\d,]*(?:\.\d{1,2})?)\s*(?:ج\.?م|جم|جنيه|ج\b|egp|le|usd|\$)""", RegexOption.IGNORE_CASE)
+        val prefixAmountRegex = Regex("""(?:مبلغ|بمبلغ|بقيمه|بقيمة|amount|egp|le|ج\.?م)\s*[:\-]?\s*(\d[\d,]*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
 
         val amountStr = amountRegex.find(text)?.groupValues?.get(1)
-            ?: fallbackAmountRegex.find(text)?.groupValues?.get(1)
+            ?: prefixAmountRegex.find(text)?.groupValues?.get(1)
         val amount = amountStr?.replace(",", "")?.toDoubleOrNull()
 
         val hasFinSender = isKnownFinancialSender(sender)
         val isIn = inKeywords.any { norm.contains(it) }
         val isOut = outKeywords.any { norm.contains(it) }
 
-        if (amount == null || !hasFinSender || (!isIn && !isOut && !norm.contains("رصيد"))) {
+        val balanceRegex = Regex("""(?:رصيدك الحالي|رصيد محفظتك|الرصيد المتاح|المتاح الان|المتاح الآن|الرصيد|available balance|balance(?:\s+is)?)\s*[:\-]?\s*(?:egp|le|ج\.?م)?\s*(\d[\d,]*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
+        val parsedBalance = balanceRegex.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
+
+        val hasBalanceText = norm.contains("رصيد") || norm.contains("balance") || norm.contains("استعلام")
+        val hasTxVerb = inKeywords.any { norm.contains(it) } ||
+            listOf("تم تحويل", "تنفيذ تحويل", "سحب", "شراء", "دفع", "charged", "spent", "sent", "withdrawn", "paid").any { norm.contains(it) }
+
+        val isBalanceInquiry = hasFinSender && hasBalanceText && (norm.contains("استعلام") || !hasTxVerb) && parsedBalance != null
+
+        if (amount == null || !hasFinSender || (!isIn && !isOut && !hasBalanceText)) {
             return ParsedMessage(isFinancial = false)
         }
 
         val direction = when {
+            isBalanceInquiry -> SmsDirection.UNKNOWN
             isIn && !isOut -> SmsDirection.IN
             isOut && !isIn -> SmsDirection.OUT
             norm.contains("من رقم") || norm.contains("from ") || norm.contains("الي حسابكم") -> SmsDirection.IN
             norm.contains("من حسابكم") || norm.contains("الي ") || norm.contains("to ") || norm.contains("لدي ") -> SmsDirection.OUT
             else -> SmsDirection.UNKNOWN
         }
-
-        val balanceRegex = Regex("""(?:رصيدك الحالي|الرصيد المتاح|المتاح الآن|الرصيد|balance(?:\s+is)?)\s*[:\-]?\s*(\d[\d,]*(?:\.\d{1,2})?)""", RegexOption.IGNORE_CASE)
-        val parsedBalance = balanceRegex.find(text)?.groupValues?.get(1)?.replace(",", "")?.toDoubleOrNull()
 
         val last4Regex = Regex("""(?:بطاقة|بطاقتك|كارت|حسابكم|حساب|card|\*{2,4}|xx)\s*(\d{4})\b""", RegexOption.IGNORE_CASE)
         val last4 = last4Regex.find(text)?.groupValues?.get(1) ?: ""
@@ -136,7 +144,8 @@ object TransactionParser {
             last4Digits = last4,
             counterparty = counterparty,
             referenceId = refId,
-            isAtmWithdrawal = isAtm
+            isAtmWithdrawal = isAtm,
+            isBalanceInquiry = isBalanceInquiry
         )
     }
 }

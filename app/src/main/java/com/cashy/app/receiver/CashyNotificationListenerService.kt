@@ -12,19 +12,29 @@ import kotlinx.coroutines.launch
 class CashyNotificationListenerService : NotificationListenerService() {
 
     private val watchedKeywords = listOf(
-        "instapay", "telda", "fawry", "banquemisr", "nbe", "alahly", "vodafone", "etisalat"
+        "instapay", "telda", "fawry", "banquemisr", "nbe", "alahly", "vodafone", "etisalat", "bdc"
     )
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn ?: return
         val pkg = sbn.packageName?.lowercase() ?: return
         val extras = sbn.notification?.extras ?: return
+
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+        val basicText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
+        val linesText = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.joinToString(" ") { it?.toString().orEmpty() }
+            .orEmpty()
+
+        val text = listOf(bigText, basicText, linesText, subText)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" ")
 
         if (text.isBlank()) return
-        val combinedMeta = "$pkg $title".lowercase()
+        val combinedMeta = "$pkg $title $text".lowercase()
         if (watchedKeywords.none { combinedMeta.contains(it) }) return
 
         val senderLabel = when {
@@ -33,6 +43,7 @@ class CashyNotificationListenerService : NotificationListenerService() {
             combinedMeta.contains("fawry") -> "Fawry"
             combinedMeta.contains("banquemisr") -> "BanqueMisr"
             combinedMeta.contains("nbe") || combinedMeta.contains("alahly") -> "NBE"
+            combinedMeta.contains("bdc") -> "BDC"
             else -> title.ifBlank { pkg }
         }
 

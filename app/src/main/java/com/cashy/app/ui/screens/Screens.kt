@@ -13,7 +13,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -32,11 +35,78 @@ import com.cashy.app.ui.DashboardSummary
 import com.cashy.app.ui.components.formatMoney
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 private fun formatTime(ts: Long): String {
     return SimpleDateFormat("dd/MM hh:mm a", Locale("ar")).format(Date(ts))
+}
+
+private fun dayBounds(dayOffset: Int): Pair<Long, Long> {
+    val cal = Calendar.getInstance().apply {
+        add(Calendar.DAY_OF_YEAR, dayOffset)
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val start = cal.timeInMillis
+    val end = start + 86_400_000L - 1
+    return start to end
+}
+
+private fun dayLabel(dayOffset: Int): String {
+    return when (dayOffset) {
+        0 -> "اليوم"
+        -1 -> "أمس"
+        else -> {
+            val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, dayOffset) }
+            SimpleDateFormat("dd/MM/yyyy", Locale.US).format(cal.time)
+        }
+    }
+}
+
+@Composable
+fun DateArchiveBar(
+    dayOffset: Int,
+    showAllDates: Boolean,
+    onPrevDay: () -> Unit,
+    onNextDay: () -> Unit,
+    onToggleAll: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(
+                onClick = onPrevDay,
+                enabled = !showAllDates,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+            ) { Text("< السابق", style = MaterialTheme.typography.labelSmall) }
+
+            Text(
+                text = if (showAllDates) "كل التواريخ" else dayLabel(dayOffset),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+
+            OutlinedButton(
+                onClick = onNextDay,
+                enabled = !showAllDates && dayOffset < 0,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+            ) { Text("التالي >", style = MaterialTheme.typography.labelSmall) }
+        }
+
+        FilterChip(
+            selected = showAllDates,
+            onClick = onToggleAll,
+            label = { Text("الأرشيف الكامل", style = MaterialTheme.typography.labelSmall) }
+        )
+    }
 }
 
 @Composable
@@ -50,9 +120,24 @@ fun DashboardScreen(
     onUpdateUsdRate: (Double) -> Unit,
     onAddTransaction: () -> Unit,
     onSettleClick: (TransactionEntity) -> Unit,
+    onToggleBusinessCircle: (TransactionEntity) -> Unit,
     onEditTxClick: (TransactionEntity) -> Unit
 ) {
     var rateText by remember(settings.usdToEgpRate) { mutableStateOf(settings.usdToEgpRate.toString()) }
+    var selectedWalletForDetail by remember { mutableStateOf<WalletEntity?>(null) }
+    var dayOffset by remember { mutableIntStateOf(0) }
+    var showAllDates by remember { mutableStateOf(false) }
+
+    val (dayStart, dayEnd) = remember(dayOffset) { dayBounds(dayOffset) }
+    val dayFilteredTx = remember(transactions, dayOffset, showAllDates, selectedWalletForDetail) {
+        transactions.filter { tx ->
+            val matchesWallet = selectedWalletForDetail == null ||
+                tx.walletId == selectedWalletForDetail!!.id ||
+                tx.toWalletId == selectedWalletForDetail!!.id
+            val matchesDate = showAllDates || (tx.timestamp in dayStart..dayEnd)
+            matchesWallet && matchesDate
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -75,7 +160,7 @@ fun DashboardScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("إجمالي السيولة", style = MaterialTheme.typography.labelLarge)
+                        Text("إجمالي السيولة (${settings.activeProfile.labelAr})", style = MaterialTheme.typography.labelLarge)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("الدولار:", style = MaterialTheme.typography.labelSmall)
                             OutlinedTextField(
@@ -134,33 +219,35 @@ fun DashboardScreen(
             }
         }
 
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+        if (settings.activeProfile == AccountMode.BUSINESS) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
                 ) {
-                    Column {
-                        Text("معلق (لم يتم التسليم)", style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            "${formatMoney(summary.pendingBusinessTotal)} ج (${summary.pendingCount})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("إجمالي الرسوم المضافة", style = MaterialTheme.typography.labelSmall)
-                        Text(
-                            "+${formatMoney(summary.totalFeesEarned)} ج",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text("معلق (لم يتم التسليم)", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "${formatMoney(summary.pendingBusinessTotal)} ج (${summary.pendingCount})",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("إجمالي الرسوم المضافة", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "+${formatMoney(summary.totalFeesEarned)} ج",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
@@ -171,11 +258,6 @@ fun DashboardScreen(
             fun sumType(t: WalletType): Double = wallets.filter { it.type == t }.sumOf {
                 if (it.currency == "USD") it.balance * rate else it.balance
             }
-            val bankTotal = sumType(WalletType.BANK_CARD)
-            val cryptoTotal = sumType(WalletType.CRYPTO_API)
-            val telecomTotal = sumType(WalletType.TELECOM_WALLET)
-            val cashTotal = sumType(WalletType.CASH)
-
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("توزيع الفلوس حسب النوع", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -183,14 +265,14 @@ fun DashboardScreen(
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text("🏦 بنوك وكروت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(4.dp))
-                            Text("${formatMoney(bankTotal)} ج", fontWeight = FontWeight.Bold)
+                            Text("${formatMoney(sumType(WalletType.BANK_CARD))} ج", fontWeight = FontWeight.Bold)
                         }
                     }
                     Card(modifier = Modifier.weight(1f)) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text("🪙 كريبتو (API)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(4.dp))
-                            Text("${formatMoney(cryptoTotal)} ج", fontWeight = FontWeight.Bold)
+                            Text("${formatMoney(sumType(WalletType.CRYPTO_API))} ج", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -199,14 +281,63 @@ fun DashboardScreen(
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text("📱 محافظ الخطوط", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(4.dp))
-                            Text("${formatMoney(telecomTotal)} ج", fontWeight = FontWeight.Bold)
+                            Text("${formatMoney(sumType(WalletType.TELECOM_WALLET))} ج", fontWeight = FontWeight.Bold)
                         }
                     }
                     Card(modifier = Modifier.weight(1f)) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text("💵 كاش في اليد", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(4.dp))
-                            Text("${formatMoney(cashTotal)} ج", fontWeight = FontWeight.Bold)
+                            Text("${formatMoney(sumType(WalletType.CASH))} ج", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (wallets.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("بطاقاتك ومحافظك (اضغط لعرض معاملاتها)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        if (selectedWalletForDetail != null) {
+                            TextButton(onClick = { selectedWalletForDetail = null }) {
+                                Text("عرض الكل", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        wallets.forEach { w ->
+                            val isSelected = selectedWalletForDetail?.id == w.id
+                            Card(
+                                modifier = Modifier
+                                    .width(165.dp)
+                                    .clickable {
+                                        selectedWalletForDetail = if (isSelected) null else w
+                                    },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(w.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    val sub = w.phoneNumber.ifBlank { w.last4Digits.takeIf { it.isNotBlank() }?.let { "****$it" } ?: w.type.labelAr }
+                                    Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    Text(
+                                        if (w.currency == "USD") "$${formatMoney(w.balance)}" else "${formatMoney(w.balance)} ج",
+                                        fontWeight = FontWeight.Bold,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -214,34 +345,49 @@ fun DashboardScreen(
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("آخر الحركات (اضغط للتعديل)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                FilledTonalButton(onClick = onAddTransaction) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("معاملة")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        selectedWalletForDetail?.let { "معاملات: ${it.name}" } ?: "يومية المعاملات",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    FilledTonalButton(onClick = onAddTransaction) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("معاملة")
+                    }
                 }
+                DateArchiveBar(
+                    dayOffset = dayOffset,
+                    showAllDates = showAllDates,
+                    onPrevDay = { dayOffset-- },
+                    onNextDay = { if (dayOffset < 0) dayOffset++ },
+                    onToggleAll = { showAllDates = !showAllDates }
+                )
             }
         }
 
-        if (transactions.isEmpty()) {
+        if (dayFilteredTx.isEmpty()) {
             item {
                 Text(
-                    "لسه مفيش معاملات مسجلة. ابدأ بإضافة محافظك أو سحب رسائل الـ SMS!",
+                    "لا توجد معاملات في هذا التاريخ.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         } else {
-            items(transactions.take(15), key = { it.id }) { tx ->
+            items(dayFilteredTx, key = { it.id }) { tx ->
                 val walletName = wallets.find { it.id == tx.walletId }?.name ?: ""
                 TransactionCard(
                     tx = tx,
                     walletName = walletName,
+                    showBusinessCircle = settings.activeProfile == AccountMode.BUSINESS,
+                    onToggleCircle = { onToggleBusinessCircle(tx) },
                     onSettleClick = { onSettleClick(tx) },
                     onClick = { onEditTxClick(tx) }
                 )
@@ -254,6 +400,8 @@ fun DashboardScreen(
 fun TransactionCard(
     tx: TransactionEntity,
     walletName: String,
+    showBusinessCircle: Boolean = false,
+    onToggleCircle: () -> Unit = {},
     onSettleClick: () -> Unit,
     onClick: () -> Unit
 ) {
@@ -262,67 +410,189 @@ fun TransactionCard(
             .fillMaxWidth()
             .clickable(onClick = onClick)
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(tx.note.ifBlank { tx.type.labelAr }, fontWeight = FontWeight.SemiBold)
-                    val sub = listOfNotNull(
-                        walletName.takeIf { it.isNotBlank() },
-                        tx.counterparty.takeIf { it.isNotBlank() },
-                        formatTime(tx.timestamp)
-                    ).joinToString(" • ")
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    val sign = when (tx.type) {
-                        TransactionType.INCOME -> "+"
-                        TransactionType.EXPENSE -> "-"
-                        TransactionType.TRANSFER -> "⇄ "
-                        TransactionType.RECONCILE -> ""
-                    }
-                    Text(
-                        "$sign${formatMoney(tx.totalWithFee)} ج",
-                        fontWeight = FontWeight.Bold,
-                        color = when (tx.type) {
-                            TransactionType.INCOME -> MaterialTheme.colorScheme.primary
-                            TransactionType.EXPENSE -> MaterialTheme.colorScheme.error
-                            else -> MaterialTheme.colorScheme.onSurface
-                        }
-                    )
-                    if (tx.withFee && tx.feeAmount > 0) {
-                        Text(
-                            "(أساسي ${formatMoney(tx.amount)} + رسوم ${formatMoney(tx.feeAmount)})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (showBusinessCircle && tx.settlementStatus != SettlementStatus.NONE) {
+                IconButton(onClick = onToggleCircle) {
+                    if (tx.settlementStatus == SettlementStatus.SETTLED) {
+                        Icon(
+                            Icons.Filled.CheckCircle,
+                            contentDescription = "تم التسليم",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            Icons.Outlined.RadioButtonUnchecked,
+                            contentDescription = "لم يتم التسليم",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
 
-            if (tx.settlementStatus != SettlementStatus.NONE) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AssistChip(
-                        onClick = onClick,
-                        label = {
-                            val label = when {
-                                tx.settlementStatus == SettlementStatus.PENDING -> "لم يتم التسليم"
-                                tx.withFee -> "تم التسليم (برسوم)"
-                                else -> "تم التسليم (بدون رسوم)"
-                            }
-                            Text(label, style = MaterialTheme.typography.labelSmall)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tx.note.ifBlank { tx.type.labelAr }, fontWeight = FontWeight.SemiBold)
+                        val sub = listOfNotNull(
+                            walletName.takeIf { it.isNotBlank() },
+                            tx.counterparty.takeIf { it.isNotBlank() },
+                            formatTime(tx.timestamp)
+                        ).joinToString(" • ")
+                        Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        val sign = when (tx.type) {
+                            TransactionType.INCOME -> "+"
+                            TransactionType.EXPENSE -> "-"
+                            TransactionType.TRANSFER -> "⇄ "
+                            TransactionType.RECONCILE -> ""
                         }
-                    )
-                    if (tx.settlementStatus == SettlementStatus.PENDING) {
-                        Button(onClick = onSettleClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
-                            Text("تم التسليم", style = MaterialTheme.typography.labelSmall)
+                        Text(
+                            "$sign${formatMoney(tx.totalWithFee)} ج",
+                            fontWeight = FontWeight.Bold,
+                            color = when (tx.type) {
+                                TransactionType.INCOME -> MaterialTheme.colorScheme.primary
+                                TransactionType.EXPENSE -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        if (tx.withFee && tx.feeAmount > 0) {
+                            Text(
+                                "(أساسي ${formatMoney(tx.amount)} + عمولة ${formatMoney(tx.feeAmount)})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                if (tx.settlementStatus != SettlementStatus.NONE && !showBusinessCircle) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val label = when {
+                            tx.settlementStatus == SettlementStatus.PENDING -> "لم يتم التسليم"
+                            tx.withFee -> "تم التسليم (برسوم)"
+                            else -> "تم التسليم (بدون رسوم)"
+                        }
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (tx.settlementStatus == SettlementStatus.PENDING) {
+                            Button(onClick = onSettleClick, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                                Text("تم التسليم", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ExpensesScreen(
+    expenses: List<PersonalExpenseEntity>,
+    onAddExpense: () -> Unit,
+    onDeleteExpense: (PersonalExpenseEntity) -> Unit
+) {
+    var dayOffset by remember { mutableIntStateOf(0) }
+    var showAllDates by remember { mutableStateOf(false) }
+
+    val (dayStart, dayEnd) = remember(dayOffset) { dayBounds(dayOffset) }
+    val filtered = remember(expenses, dayOffset, showAllDates) {
+        expenses.filter { e -> showAllDates || (e.timestamp in dayStart..dayEnd) }
+    }
+    val dayTotal = filtered.sumOf { it.amount }
+    val monthTotal = expenses.sumOf { it.amount }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("المصروفات اليومية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Button(onClick = onAddExpense) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("مصروف")
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(if (showAllDates) "إجمالي المعروض" else "مصروف ${dayLabel(dayOffset)}", style = MaterialTheme.typography.labelSmall)
+                        Text("${formatMoney(dayTotal)} ج.م", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("إجمالي السجل", style = MaterialTheme.typography.labelSmall)
+                        Text("${formatMoney(monthTotal)} ج.م", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        item {
+            DateArchiveBar(
+                dayOffset = dayOffset,
+                showAllDates = showAllDates,
+                onPrevDay = { dayOffset-- },
+                onNextDay = { if (dayOffset < 0) dayOffset++ },
+                onToggleAll = { showAllDates = !showAllDates }
+            )
+        }
+
+        if (filtered.isEmpty()) {
+            item {
+                Text(
+                    "مفيش مصروفات متسجلة في اليوم ده.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            items(filtered, key = { it.id }) { exp ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(exp.note, fontWeight = FontWeight.SemiBold)
+                            Text("${exp.category} • ${formatTime(exp.timestamp)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("-${formatMoney(exp.amount)} ج", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                            IconButton(onClick = { onDeleteExpense(exp) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                     }
                 }
@@ -336,6 +606,7 @@ fun WalletsScreen(
     wallets: List<WalletEntity>,
     usdRate: Double,
     syncStatus: String,
+    activeProfile: AccountMode,
     onAddWallet: () -> Unit,
     onEditWallet: (WalletEntity) -> Unit,
     onReconcileWallet: (WalletEntity) -> Unit
@@ -343,7 +614,6 @@ fun WalletsScreen(
     var filter by remember { mutableStateOf("ALL") }
     val filtered = wallets.filter { w ->
         when (filter) {
-            "BUSINESS" -> w.accountMode == AccountMode.BUSINESS
             "CASH" -> w.type == WalletType.CASH
             "BANK" -> w.type == WalletType.BANK_CARD
             "TELECOM" -> w.type == WalletType.TELECOM_WALLET
@@ -370,7 +640,7 @@ fun WalletsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("المحافظ والخطوط", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text("محافظ ${activeProfile.labelAr}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Button(onClick = onAddWallet) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
@@ -386,7 +656,6 @@ fun WalletsScreen(
             ) {
                 listOf(
                     "ALL" to "الكل",
-                    "BUSINESS" to "تجاري فقط",
                     "TELECOM" to "خطوط كاش",
                     "BANK" to "بنوك وكروت",
                     "CASH" to "كاش",
@@ -411,12 +680,7 @@ fun WalletsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(w.name, fontWeight = FontWeight.Bold)
-                            if (w.accountMode == AccountMode.BUSINESS) {
-                                Text("تجاري", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
+                        Text(w.name, fontWeight = FontWeight.Bold)
                         val details = listOfNotNull(
                             w.phoneNumber.takeIf { it.isNotBlank() },
                             w.last4Digits.takeIf { it.isNotBlank() }?.let { "****$it" },
@@ -453,13 +717,18 @@ fun WalletsScreen(
 fun BusinessAndLogsScreen(
     wallets: List<WalletEntity>,
     transactions: List<TransactionEntity>,
+    onToggleBusinessCircle: (TransactionEntity) -> Unit,
     onSettleClick: (TransactionEntity) -> Unit,
     onEditTxClick: (TransactionEntity) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
     var statusFilter by remember { mutableStateOf("ALL") }
+    var dayOffset by remember { mutableIntStateOf(0) }
+    var showAllDates by remember { mutableStateOf(false) }
 
+    val (dayStart, dayEnd) = remember(dayOffset) { dayBounds(dayOffset) }
     val filtered = transactions.filter { tx ->
+        val matchesDate = showAllDates || (tx.timestamp in dayStart..dayEnd)
         val matchesStatus = when (statusFilter) {
             "PENDING" -> tx.settlementStatus == SettlementStatus.PENDING
             "SETTLED_FEE" -> tx.settlementStatus == SettlementStatus.SETTLED && tx.withFee
@@ -473,7 +742,7 @@ fun BusinessAndLogsScreen(
             tx.counterparty.contains(q, ignoreCase = true) ||
             walletName.contains(q, ignoreCase = true) ||
             tx.amount.toString().contains(q)
-        matchesStatus && matchesSearch
+        matchesDate && matchesStatus && matchesSearch
     }
 
     LazyColumn(
@@ -482,7 +751,16 @@ fun BusinessAndLogsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         item {
-            Text("السجل والتسليم التجاري", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text("التجاري والتسليم (اضغط الدائرة للتسليم + العمولة)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        }
+        item {
+            DateArchiveBar(
+                dayOffset = dayOffset,
+                showAllDates = showAllDates,
+                onPrevDay = { dayOffset-- },
+                onNextDay = { if (dayOffset < 0) dayOffset++ },
+                onToggleAll = { showAllDates = !showAllDates }
+            )
         }
         item {
             OutlinedTextField(
@@ -513,6 +791,8 @@ fun BusinessAndLogsScreen(
             TransactionCard(
                 tx = tx,
                 walletName = walletName,
+                showBusinessCircle = true,
+                onToggleCircle = { onToggleBusinessCircle(tx) },
                 onSettleClick = { onSettleClick(tx) },
                 onClick = { onEditTxClick(tx) }
             )
