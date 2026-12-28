@@ -4,12 +4,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -21,6 +24,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -153,16 +159,30 @@ fun DashboardScreen(
         }
 
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(Color(0xFF065F46), Color(0xFF047857), Color(0xFF0F172A))
+                        )
+                    )
+                    .padding(18.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("إجمالي السيولة (${settings.activeProfile.labelAr})", style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            "إجمالي السيولة (${settings.activeProfile.labelAr})",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("الدولار:", style = MaterialTheme.typography.labelSmall)
+                            Text("الدولار:", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.8f))
                             OutlinedTextField(
                                 value = rateText,
                                 onValueChange = {
@@ -170,6 +190,12 @@ fun DashboardScreen(
                                     it.toDoubleOrNull()?.let(onUpdateUsdRate)
                                 },
                                 singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedBorderColor = Color(0xFF34D399),
+                                    unfocusedBorderColor = Color.White.copy(alpha = 0.4f)
+                                ),
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.width(82.dp)
                             )
@@ -185,34 +211,41 @@ fun DashboardScreen(
                             Text(
                                 "${formatMoney(summary.totalEgp)} ج.م",
                                 style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
                             )
                             Text(
                                 "≈ $${formatMoney(summary.totalUsd)}",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = Color(0xFFA7F3D0)
                             )
                         }
-                        FilledTonalButton(onClick = onSyncCryptoAndRates) {
+                        FilledTonalButton(
+                            onClick = onSyncCryptoAndRates,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = Color.White.copy(alpha = 0.16f),
+                                contentColor = Color.White
+                            )
+                        ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("تحديث API", style = MaterialTheme.typography.labelSmall)
                         }
                     }
 
-                    HorizontalDivider()
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column {
-                            Text("الدخل", style = MaterialTheme.typography.labelSmall)
-                            Text("+${formatMoney(summary.monthIncome)} ج", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            Text("الدخل", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                            Text("+${formatMoney(summary.monthIncome)} ج", color = Color(0xFF6EE7B7), fontWeight = FontWeight.Bold)
                         }
                         Column {
-                            Text("المصاريف", style = MaterialTheme.typography.labelSmall)
-                            Text("-${formatMoney(summary.monthExpense)} ج", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                            Text("المصاريف", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                            Text("-${formatMoney(summary.monthExpense)} ج", color = Color(0xFFFCA5A5), fontWeight = FontWeight.Bold)
                         }
                         Column {
-                            Text("المحافظ", style = MaterialTheme.typography.labelSmall)
-                            Text("${wallets.size}", fontWeight = FontWeight.Bold)
+                            Text("المحافظ", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.75f))
+                            Text("${wallets.size}", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -223,6 +256,7 @@ fun DashboardScreen(
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f)),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
                 ) {
                     Row(
@@ -236,7 +270,8 @@ fun DashboardScreen(
                             Text(
                                 "${formatMoney(summary.pendingBusinessTotal)} ج (${summary.pendingCount})",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF59E0B)
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
@@ -261,32 +296,44 @@ fun DashboardScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("توزيع الفلوس حسب النوع", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Card(modifier = Modifier.weight(1f)) {
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, Color(0xFF3B82F6).copy(alpha = 0.35f))
+                    ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Text("🏦 بنوك وكروت", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("🏦 بنوك وكروت", style = MaterialTheme.typography.labelSmall, color = Color(0xFF60A5FA))
                             Spacer(Modifier.height(4.dp))
                             Text("${formatMoney(sumType(WalletType.BANK_CARD))} ج", fontWeight = FontWeight.Bold)
                         }
                     }
-                    Card(modifier = Modifier.weight(1f)) {
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.35f))
+                    ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Text("🪙 كريبتو (API)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("🪙 كريبتو (API)", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFBBF24))
                             Spacer(Modifier.height(4.dp))
                             Text("${formatMoney(sumType(WalletType.CRYPTO_API))} ج", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Card(modifier = Modifier.weight(1f)) {
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, Color(0xFFA855F7).copy(alpha = 0.35f))
+                    ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Text("📱 محافظ الخطوط", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("📱 محافظ الخطوط", style = MaterialTheme.typography.labelSmall, color = Color(0xFFC084FC))
                             Spacer(Modifier.height(4.dp))
                             Text("${formatMoney(sumType(WalletType.TELECOM_WALLET))} ج", fontWeight = FontWeight.Bold)
                         }
                     }
-                    Card(modifier = Modifier.weight(1f)) {
+                    Card(
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.35f))
+                    ) {
                         Column(modifier = Modifier.padding(12.dp)) {
-                            Text("💵 كاش في اليد", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("💵 كاش في اليد", style = MaterialTheme.typography.labelSmall, color = Color(0xFF34D399))
                             Spacer(Modifier.height(4.dp))
                             Text("${formatMoney(sumType(WalletType.CASH))} ج", fontWeight = FontWeight.Bold)
                         }
@@ -316,26 +363,42 @@ fun DashboardScreen(
                     ) {
                         wallets.forEach { w ->
                             val isSelected = selectedWalletForDetail?.id == w.id
+                            val accent = when (w.type) {
+                                WalletType.BANK_CARD -> Color(0xFF3B82F6)
+                                WalletType.CRYPTO_API -> Color(0xFFF59E0B)
+                                WalletType.TELECOM_WALLET -> Color(0xFFA855F7)
+                                WalletType.CASH -> Color(0xFF10B981)
+                            }
                             Card(
                                 modifier = Modifier
-                                    .width(165.dp)
+                                    .width(170.dp)
                                     .clickable {
                                         selectedWalletForDetail = if (isSelected) null else w
                                     },
+                                border = BorderStroke(if (isSelected) 2.dp else 1.dp, accent.copy(alpha = if (isSelected) 0.9f else 0.4f)),
                                 colors = CardDefaults.cardColors(
-                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    containerColor = if (isSelected) accent.copy(alpha = 0.14f)
                                     else MaterialTheme.colorScheme.surfaceVariant
                                 )
                             ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(w.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                                    val sub = w.phoneNumber.ifBlank { w.last4Digits.takeIf { it.isNotBlank() }?.let { "****$it" } ?: w.type.labelAr }
-                                    Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                    Text(
-                                        if (w.currency == "USD") "$${formatMoney(w.balance)}" else "${formatMoney(w.balance)} ج",
-                                        fontWeight = FontWeight.Bold,
-                                        style = MaterialTheme.typography.titleMedium
+                                Column {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .background(accent)
                                     )
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(w.name, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                        val sub = w.phoneNumber.ifBlank { w.last4Digits.takeIf { it.isNotBlank() }?.let { "****$it" } ?: w.type.labelAr }
+                                        Text(sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                        Text(
+                                            if (w.currency == "USD") "$${formatMoney(w.balance)}" else "${formatMoney(w.balance)} ج",
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = accent
+                                        )
+                                    }
                                 }
                             }
                         }

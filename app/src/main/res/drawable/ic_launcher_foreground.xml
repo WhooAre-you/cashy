@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Stylized Wallet Body -->
+    <path
+        android:fillColor="#FF10B981"
+        android:pathData="M28,36 C28,31.58 31.58,28 36,28 L70,28 C74.42,28 78,31.58 78,36 L78,72 C78,76.42 74.42,80 70,80 L36,80 C31.58,80 28,76.42 28,72 Z" />
+    <!-- Top Flap Accent -->
+    <path
+        android:fillColor="#FF34D399"
+        android:pathData="M28,36 C28,31.58 31.58,28 36,28 L68,28 C71,28 73,30 73,33 L73,39 L28,39 Z" />
+    <!-- Gold Clasp / Coin -->
+    <path
+        android:fillColor="#FFFBBF24"
+        android:pathData="M64,49 L80,49 C82.21,49 84,50.79 84,53 L84,59 C84,61.21 82.21,63 80,63 L64,63 C60.69,63 58,60.31 58,57 L58,55 C58,51.69 60.69,49 64,49 Z" />
+    <!-- Inner Clasp Dot -->
+    <path
+        android:fillColor="#FF0F172A"
+        android:pathData="M66,56 m-2.8,0 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0" />
+    <!-- Bold 'C' Sparkle Accent on Left -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48,50 C44.5,50 42,52.6 42,56 C42,59.4 44.5,62 48,62 C50.1,62 51.8,61 52.8,59.4 L55.6,61.2 C54,63.8 51.2,65.5 48,65.5 C42.6,65.5 38.5,61.4 38.5,56 C38.5,50.6 42.6,46.5 48,46.5 C51.2,46.5 54,48.2 55.6,50.8 L52.8,52.6 C51.8,51 50.1,50 48,50 Z" />
+</vector>
